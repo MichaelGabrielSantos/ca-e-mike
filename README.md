@@ -1,0 +1,54 @@
+# Ca & Mike — Site Convite de Casamento
+
+Site convite digital desenvolvido em **Next.js 15 (App Router) + React 19 + TypeScript + Tailwind CSS v4**, sob o conceito **"Childhood nostalgia meets modern wedding"**.
+
+## Estrutura do Projeto
+
+- [`content/wedding.ts`](file:///c:/dev/Ecomforge/ca-e-mike/content/wedding.ts): **Arquivo único de conteúdo**. Edite textos, data, horário, restaurante, fotos da história e itens da lista de presentes diretamente aqui.
+- [`lib/rsvp.ts`](file:///c:/dev/Ecomforge/ca-e-mike/lib/rsvp.ts): Valores da comemoração (`PRICING`: Adulto `R$ 250` e Criança `R$ 125`), cálculo do resumo do grupo e regras de validação.
+- [`public/photos/save-the-date.webp`](file:///c:/dev/Ecomforge/ca-e-mike/public/photos/save-the-date.webp): Arte principal otimizada a partir de `backg.png`.
+- [`app/page.tsx`](file:///c:/dev/Ecomforge/ca-e-mike/app/page.tsx): Página principal pré-renderizada estaticamente (SSG) com 6 seções:
+  1. **Hero / Save the Date** (`components/sections/Hero.tsx`)
+  2. **Nossa História** (`components/sections/OurStory.tsx`)
+  3. **O Grande Dia** (`components/sections/BigDay.tsx`)
+  4. **Informações Importantes** (`components/sections/ImportantInfo.tsx`)
+  5. **Confirmação de Presença — RSVP** (`components/sections/Rsvp.tsx` + `components/rsvp/RsvpForm.tsx`)
+  6. **Lista de Presentes** (`components/sections/Gifts.tsx` + `components/gifts/GiftToggle.tsx`)
+- [`app/admin/page.tsx`](file:///c:/dev/Ecomforge/ca-e-mike/app/admin/page.tsx): Painel administrativo protegido (`/admin`) com métricas de confirmações, recusas, adultos, crianças, acompanhantes, valor estimado, exportação CSV e criador de links personalizados (`?convite=codigo`).
+
+---
+
+## Como Publicar na Vercel (Passo a Passo)
+
+1. **Suba o repositório para o GitHub** e importe o projeto na [Vercel](https://vercel.com/new).
+2. **Conecte o banco de dados (Neon Postgres):**
+   - No painel do projeto na Vercel, acesse **Storage → Create Database → Neon Postgres**.
+   - A Vercel injetará a variável `DATABASE_URL` automaticamente.
+3. **Configure as variáveis de ambiente do painel `/admin`** em **Settings → Environment Variables**:
+   - `ADMIN_PASSWORD`: senha de acesso ao painel `/admin` (mínimo de 8 caracteres).
+   - `SESSION_SECRET`: chave aleatória longa (mínimo de 16 caracteres) para assinar o cookie de sessão.
+   - `NEXT_PUBLIC_SITE_URL`: URL final do site (ex.: `https://ca-e-mike.vercel.app`).
+4. **Faça o deploy!** As tabelas do banco são criadas automaticamente na primeira requisição (ou executando `npm run db:setup`).
+
+---
+
+## Rodando Localmente
+
+```bash
+# 1. Copie o arquivo de variáveis de exemplo
+cp .env.example .env.local
+
+# 2. Preencha DATABASE_URL, ADMIN_PASSWORD e SESSION_SECRET em .env.local
+
+# 3. Inicie o servidor de desenvolvimento
+npm run dev
+```
+
+### Scripts Disponíveis
+
+- `npm run dev`: inicia o servidor Next.js em modo de desenvolvimento.
+- `npm run build`: verifica tipos e gera o build otimizado de produção.
+- `npm test`: executa a suíte de testes automatizados (`node:test`).
+- `npm run typecheck`: valida a tipagem TypeScript sem emitir arquivos.
+- `npm run db:setup`: cria/atualiza as tabelas no banco Postgres configurado em `DATABASE_URL`.
+
