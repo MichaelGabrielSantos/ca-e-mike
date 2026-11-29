@@ -2,6 +2,7 @@ import type { CSSProperties } from 'react';
 import { wedding } from '@/content/wedding';
 import { PRICING, formatBRL } from '@/lib/rsvp';
 import { Doodle } from '@/components/ui/Doodles';
+import { ImportantInfoGuestGreeting } from '@/components/guest/PersonalizedBits';
 
 export function ImportantInfo() {
   const { importantInfo, couple } = wedding;
@@ -30,6 +31,7 @@ export function ImportantInfo() {
           <span className="tape -top-3 left-1/2 -translate-x-1/2 rotate-2" />
 
           <div className="space-y-5 pl-4 text-[1.0625rem] leading-[1.85] text-ink sm:pl-6 sm:text-lg">
+            <ImportantInfoGuestGreeting />
             <p>{p1}</p>
 
             {/* Valores: claros, sem cara de ingresso, como um cardápio escrito à mão */}

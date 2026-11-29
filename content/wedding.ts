@@ -21,7 +21,7 @@ export interface Photo {
 export interface StoryMoment {
   label: string;
   title: string;
-  text: string;
+  paragraphs: string[];
   photo: Photo;
 }
 
@@ -36,14 +36,15 @@ export interface GiftItem {
 
 export const wedding = {
   couple: {
-    first: 'Ca',
-    second: 'Mike',
+    first: 'Camila',
+    second: 'Michael',
     /** Como aparece em títulos e no preview do WhatsApp */
-    signature: 'Ca & Mike',
+    signature: 'Michael & Camila',
+    shortSignature: 'Ca & Mike',
   },
 
   seo: {
-    title: 'Ca & Mike vão casar! · Save the Date',
+    title: 'Michael & Camila vão casar! · Save the Date',
     description: 'A gente vai casar! E queremos muito ter você com a gente nesse dia.',
   },
 
@@ -101,33 +102,58 @@ export const wedding = {
 
   story: {
     title: 'Como tudo começou...',
-    intro: 'Um pedacinho da nossa caminhada até aqui (a versão completa fica para a festa, ao vivo e com testemunhas).',
+    intro: 'Algumas histórias começam com uma amizade e encontram no amor um lugar para chamar de casa.',
     moments: [
       {
-        label: 'o começo',
-        title: 'Onde tudo ganhou cor',
-        text: 'De conversa em conversa, o que era encontro virou rotina boa, risada fácil e aquela certeza tranquila de que a gente combinava demais.',
-        photo: { src: '/photos/3.jpeg', alt: 'Ca e Mike em selfie no espelho', caption: 'nós dois', width: 1600, height: 1200 },
+        label: 'da amizade ao amor',
+        title: 'Um mesmo futuro',
+        paragraphs: [
+          'A nossa começou entre conversas, risadas e a descoberta de alguém com quem era bom compartilhar o tempo. Aos poucos, aquela amizade ganhou novos significados, e os sonhos que antes eram individuais passaram a encontrar espaço em um mesmo futuro.',
+          'Hoje, escolhemos caminhar juntos. Compartilhar a vida, os planos, os dias extraordinários e também aqueles tão simples que, no fim, são os que mais queremos guardar.',
+        ],
+        photo: { src: '/photos/3.jpeg', alt: 'Michael e Camila em selfie no espelho', caption: 'nós dois', width: 1600, height: 1200 },
       },
       {
-        label: 'parceria',
-        title: 'E não desgrudou mais',
-        text: 'Entre jogos, piadas internas, shows, viagens e preguiça de domingo, qualquer lugar virou casa quando a gente está junto.',
-        photo: { src: '/photos/4.jpeg', alt: 'Mike segurando Ca no colo rindo', caption: 'sempre assim', width: 1280, height: 1600 },
+        label: 'sobre compartilhar',
+        title: 'Como um almoço de domingo',
+        paragraphs: [
+          'E é justamente sobre compartilhar que imaginamos nosso casamento.',
+          'Queremos nos sentar à mesa, juntos, como em um almoço de domingo. Daqueles em que a comida é apenas uma parte daquilo que acontece. Em que as conversas atravessam a mesa, as risadas se espalham, o tempo parece desacelerar e, entre um abraço e outro, somos lembrados de que a vida é mais bonita quando compartilhada.',
+        ],
+        photo: { src: '/photos/4.jpeg', alt: 'Michael segurando Camila no colo rindo', caption: 'sempre assim', width: 1280, height: 1600 },
       },
       {
-        label: 'nossa rotina',
-        title: 'Nossa pequena família',
-        text: 'Dividindo os dias, os sonhos, as cobertas e o espaço na cama com quem realmente manda na casa.',
-        photo: { src: '/photos/11.jpeg', alt: 'Ca e Mike deitados na cama com o gatinho', caption: 'trio completo', width: 1200, height: 1600 },
+        label: 'o amor que escolhemos',
+        title: 'Cuidar e caminhar junto',
+        paragraphs: [
+          'Em 1 Coríntios 13, aprendemos que o amor é paciente, bondoso, não busca seus próprios interesses e permanece. E talvez seja nisso que mais acreditamos: que amar é escolher, todos os dias, cuidar, compreender, caminhar junto e construir algo que seja maior do que nós dois.',
+          'Jesus nos ensinou: “Que vos ameis uns aos outros, assim como eu vos amei.” E é esse amor que desejamos levar para nossa casa, para nossa família e para todas as pessoas que fazem parte de nossas vidas.',
+        ],
+        photo: { src: '/photos/11.jpeg', alt: 'Michael e Camila deitados na cama com o gatinho', caption: 'nossa casa', width: 1200, height: 1600 },
       },
       {
-        label: 'o pedido',
-        title: 'E aí veio o "sim!"',
-        text: 'Com o coração acelerado, sorriso de orelha a orelha e a resposta mais fácil da nossa vida.',
-        photo: { src: '/photos/2.jpeg', alt: 'Ca e Mike mostrando o anel de noivado', caption: 'mil vezes sim!', width: 960, height: 1280 },
+        label: 'quem realmente importa',
+        title: 'Em volta de uma mesma mesa',
+        paragraphs: [
+          'Queremos olhar ao redor e encontrar as pessoas que amamos. Aqueles que fazem parte da nossa história, que torcem por nós, que nos acompanham e que, de alguma maneira, também ajudaram a construir quem somos.',
+          'Para nós, casar é isso: escolher continuar dividindo a vida e reunir, em volta de uma mesma mesa, aqueles com quem queremos dividir essa alegria.',
+          'Não imaginamos um dia perfeito por grandes acontecimentos, mas pela presença de cada pessoa querida, pelas histórias que serão contadas, pelos brindes, pelos sorrisos e pelo amor que, esperamos, estará presente em cada canto.',
+        ],
+        photo: { src: '/photos/2.jpeg', alt: 'Michael e Camila mostrando o anel de noivado', caption: 'mil vezes sim!', width: 960, height: 1280 },
       },
     ] satisfies StoryMoment[],
+
+    closing: {
+      paragraphs: [
+        'É assim que queremos celebrar.',
+        'Com uma mesa cheia, o coração tranquilo e a felicidade de estarmos cercados por quem realmente importa.',
+        'Porque, no fim, a vida é feita dessas pequenas grandes reuniões. E não existe lugar melhor para celebrar o amor do que ao lado de quem amamos.',
+        'Que essa mesa seja o primeiro retrato de tantas outras que ainda teremos: em nossa casa, em nossos domingos, em nossas conquistas e em todos os momentos em que a vida nos permitir reunir aqueles que amamos.',
+      ],
+      signOff: 'Com amor,',
+      signature: 'Michael & Camila',
+      tagline: 'Uma mesa. Muitas histórias. Todo o nosso amor.',
+    },
 
     /** Foto parzinho: ficam sempre coladas uma ao lado da outra */
     pairedPhotos: {

@@ -1,6 +1,7 @@
 import type { CSSProperties } from 'react';
 import { wedding } from '@/content/wedding';
 import { Doodle, TornEdge } from '@/components/ui/Doodles';
+import { BigDayGuestNote } from '@/components/guest/PersonalizedBits';
 
 export function BigDay() {
   const { bigDay, date, venue } = wedding;
@@ -39,6 +40,7 @@ export function BigDay() {
                 <path vectorEffect="non-scaling-stroke" strokeWidth="1.3" d="M1.5 2c32-.8 64-.6 97 .3.6 32 .5 64-.2 96-32 .7-64 .6-96.6-.2C.9 66 .8 34 1.5 2Z" />
               </svg>
 
+              <BigDayGuestNote />
               <dl className="relative grid gap-7 sm:grid-cols-3 sm:gap-4">
                 {items.map((it, i) => (
                   <div key={it.label} className={`flex items-start gap-4 sm:flex-col sm:items-center sm:text-center ${i > 0 ? 'sm:border-l sm:border-dashed sm:border-brick/25' : ''}`}>

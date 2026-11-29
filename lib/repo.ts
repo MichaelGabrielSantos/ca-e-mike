@@ -15,13 +15,27 @@ import {
 export interface Settings {
   defaultMaxCompanions: number;
   rsvpOpen: boolean;
+  pixKey: string;
+  pixReceiverName: string;
+  pixCity: string;
 }
 
 export interface Invite {
   code: string;
   label: string;
+  phone: string | null;
   maxCompanions: number;
   createdAt: string;
+}
+
+export interface InviteWithStatus extends Invite {
+  responded: boolean;
+  attending: boolean | null;
+  confirmedAdults: number;
+  confirmedChildren: number;
+  rsvpName: string | null;
+  rsvpUpdatedAt: string | null;
+  giftsCount: number;
 }
 
 export interface Rsvp {
@@ -37,6 +51,38 @@ export interface Rsvp {
   message: string | null;
   createdAt: string;
   updatedAt: string;
+}
+
+export type GiftKind = 'quota' | 'product';
+
+export interface GiftItemRecord {
+  id: number;
+  title: string;
+  description: string | null;
+  kind: GiftKind;
+  priceCents: number;
+  totalSlots: number;
+  claimedSlots: number;
+  availableSlots: number;
+  productUrl: string | null;
+  emoji: string | null;
+  active: boolean;
+  sortOrder: number;
+}
+
+export interface GiftClaimRecord {
+  id: number;
+  claimToken: string;
+  giftId: number | null;
+  giftTitle: string | null;
+  giftKind: GiftKind | 'symbolic_pix';
+  inviteCode: string | null;
+  inviteLabel: string | null;
+  guestName: string;
+  quantity: number;
+  amountCents: number;
+  note: string | null;
+  createdAt: string;
 }
 
 interface RsvpRow {
@@ -83,23 +129,35 @@ export async function getSettings(): Promise<Settings> {
   const rows = (await sql()`SELECT key, value FROM settings`) as { key: string; value: string }[];
   const map = Object.fromEntries(rows.map((r) => [r.key, r.value]));
   return {
-    defaultMaxCompanions: clampCompanions(Number(map.default_max_companions ?? 1)),
+    defaultMaxCompanions: clampCompanions(Number(map.default_max_companions ?? 0)),
     rsvpOpen: (map.rsvp_open ?? '1') === '1',
+    pixKey: String(map.pix_key ?? '').trim(),
+    pixReceiverName: String(map.pix_receiver_name ?? 'Michael e Camila').trim() || 'Michael e Camila',
+    pixCity: String(map.pix_city ?? 'Sao Paulo').trim() || 'Sao Paulo',
   };
 }
 
 export async function updateSettings(s: Partial<Settings>): Promise<void> {
   await ensureSchema();
   const q = sql();
-  if (s.defaultMaxCompanions !== undefined) {
-    const v = String(clampCompanions(s.defaultMaxCompanions));
-    await q`INSERT INTO settings (key, value) VALUES ('default_max_companions', ${v})
+  const upsert = async (key: string, value: string) => {
+    await q`INSERT INTO settings (key, value) VALUES (${key}, ${value})
             ON CONFLICT (key) DO UPDATE SET value = excluded.value`;
+  };
+  if (s.defaultMaxCompanions !== undefined) {
+    await upsert('default_max_companions', String(clampCompanions(s.defaultMaxCompanions)));
   }
   if (s.rsvpOpen !== undefined) {
-    const v = s.rsvpOpen ? '1' : '0';
-    await q`INSERT INTO settings (key, value) VALUES ('rsvp_open', ${v})
-            ON CONFLICT (key) DO UPDATE SET value = excluded.value`;
+    await upsert('rsvp_open', s.rsvpOpen ? '1' : '0');
+  }
+  if (s.pixKey !== undefined) {
+    await upsert('pix_key', s.pixKey.trim().slice(0, 140));
+  }
+  if (s.pixReceiverName !== undefined) {
+    await upsert('pix_receiver_name', s.pixReceiverName.trim().slice(0, 40) || 'Michael e Camila');
+  }
+  if (s.pixCity !== undefined) {
+    await upsert('pix_city', s.pixCity.trim().slice(0, 25) || 'Sao Paulo');
   }
 }
 
@@ -116,30 +174,82 @@ export function isInviteCodeFormat(code: unknown): code is string {
 export async function getInvite(code: string): Promise<Invite | null> {
   if (!isInviteCodeFormat(code)) return null;
   await ensureSchema();
-  const rows = (await sql()`SELECT code, label, max_companions, created_at FROM invites WHERE code = ${code}`) as {
+  const rows = (await sql()`SELECT code, label, phone, max_companions, created_at FROM invites WHERE code = ${code}`) as {
     code: string;
     label: string;
+    phone: string | null;
     max_companions: number;
     created_at: string | Date;
   }[];
   const r = rows[0];
-  return r ? { code: r.code, label: r.label, maxCompanions: r.max_companions, createdAt: iso(r.created_at) } : null;
+  return r
+    ? {
+        code: r.code,
+        label: r.label,
+        phone: r.phone ?? null,
+        maxCompanions: r.max_companions,
+        createdAt: iso(r.created_at),
+      }
+    : null;
 }
 
-export async function listInvites(): Promise<(Invite & { responded: boolean })[]> {
+export async function listInvites(): Promise<InviteWithStatus[]> {
   await ensureSchema();
   const rows = (await sql()`
-    SELECT i.code, i.label, i.max_companions, i.created_at,
-           EXISTS (SELECT 1 FROM rsvps r WHERE r.invite_code = i.code) AS responded
-    FROM invites i ORDER BY i.created_at DESC
-  `) as { code: string; label: string; max_companions: number; created_at: string | Date; responded: boolean }[];
-  return rows.map((r) => ({
-    code: r.code,
-    label: r.label,
-    maxCompanions: r.max_companions,
-    createdAt: iso(r.created_at),
-    responded: r.responded,
-  }));
+    SELECT
+      i.code,
+      i.label,
+      i.phone,
+      i.max_companions,
+      i.created_at,
+      r.attending,
+      r.full_name AS rsvp_name,
+      r.extra_adults,
+      r.children,
+      r.updated_at AS rsvp_updated_at,
+      (SELECT count(*)::int FROM gift_claims gc WHERE gc.invite_code = i.code) AS gifts_count
+    FROM invites i
+    LEFT JOIN LATERAL (
+      SELECT attending, full_name, extra_adults, children, updated_at
+      FROM rsvps
+      WHERE invite_code = i.code
+      ORDER BY updated_at DESC
+      LIMIT 1
+    ) r ON true
+    ORDER BY i.created_at DESC
+  `) as {
+    code: string;
+    label: string;
+    phone: string | null;
+    max_companions: number;
+    created_at: string | Date;
+    attending: boolean | null;
+    rsvp_name: string | null;
+    extra_adults: number | null;
+    children: number | null;
+    rsvp_updated_at: string | Date | null;
+    gifts_count: number;
+  }[];
+
+  return rows.map((r) => {
+    const responded = r.attending !== null && r.attending !== undefined;
+    const confirmedAdults = responded && r.attending ? 1 + (r.extra_adults ?? 0) : 0;
+    const confirmedChildren = responded && r.attending ? (r.children ?? 0) : 0;
+    return {
+      code: r.code,
+      label: r.label,
+      phone: r.phone ?? null,
+      maxCompanions: r.max_companions,
+      createdAt: iso(r.created_at),
+      responded,
+      attending: responded ? Boolean(r.attending) : null,
+      confirmedAdults,
+      confirmedChildren,
+      rsvpName: r.rsvp_name ?? null,
+      rsvpUpdatedAt: r.rsvp_updated_at ? iso(r.rsvp_updated_at) : null,
+      giftsCount: Number(r.gifts_count ?? 0),
+    };
+  });
 }
 
 /** Alfabeto sem caracteres ambíguos (0/o, 1/l/i). */
@@ -150,18 +260,24 @@ function newInviteCode(len = 7): string {
   return Array.from(bytes, (b) => CODE_ALPHABET[b % CODE_ALPHABET.length]).join('');
 }
 
-export async function createInvite(label: string, maxCompanions: number): Promise<Invite> {
+export async function createInvite(label: string, maxCompanions: number, rawPhone?: string): Promise<Invite> {
   await ensureSchema();
   const cleanLabel = label.trim().replace(/\s+/g, ' ').slice(0, 80);
-  if (cleanLabel.length < 2) throw new Error('Informe um nome para o convite.');
+  if (cleanLabel.length < 2) throw new Error('Informe o nome do convidado ou família.');
   const max = clampCompanions(maxCompanions);
+  const phone = rawPhone && rawPhone.replace(/\D/g, '').length >= 10 ? normalizeWhatsapp(rawPhone) : null;
+
   for (let attempt = 0; attempt < 5; attempt++) {
     const code = newInviteCode();
     const rows = (await sql()`
-      INSERT INTO invites (code, label, max_companions) VALUES (${code}, ${cleanLabel}, ${max})
-      ON CONFLICT (code) DO NOTHING RETURNING code, created_at
+      INSERT INTO invites (code, label, phone, max_companions)
+      VALUES (${code}, ${cleanLabel}, ${phone}, ${max})
+      ON CONFLICT (code) DO NOTHING
+      RETURNING code, created_at
     `) as { code: string; created_at: string | Date }[];
-    if (rows[0]) return { code, label: cleanLabel, maxCompanions: max, createdAt: iso(rows[0].created_at) };
+    if (rows[0]) {
+      return { code, label: cleanLabel, phone, maxCompanions: max, createdAt: iso(rows[0].created_at) };
+    }
   }
   throw new Error('Não foi possível gerar um código. Tente de novo.');
 }
@@ -216,10 +332,17 @@ export async function saveRsvp(payload: RsvpPayload): Promise<SaveResult> {
   }
   const existing = byToken ?? byPhone;
 
-  // O convite define quantos acompanhantes são permitidos.
   const requestedInvite = isInviteCodeFormat(payload.inviteCode) ? await getInvite(payload.inviteCode) : null;
   const inviteCode = requestedInvite?.code ?? existing?.invite_code ?? null;
   const invite = requestedInvite ?? (inviteCode ? await getInvite(inviteCode) : null);
+
+  // Se o convite já foi respondido por outra pessoa em outro aparelho, atualiza o registro daquele convite!
+  let targetRow = existing;
+  if (!targetRow && inviteCode) {
+    const byInvite = (await sql()`SELECT * FROM rsvps WHERE invite_code = ${inviteCode} ORDER BY updated_at DESC LIMIT 1`) as RsvpRow[];
+    if (byInvite[0]) targetRow = byInvite[0];
+  }
+
   const maxCompanions = invite ? invite.maxCompanions : settings.defaultMaxCompanions;
 
   const fields = validateRsvp(payload, maxCompanions);
@@ -231,16 +354,15 @@ export async function saveRsvp(payload: RsvpPayload): Promise<SaveResult> {
   const names = JSON.stringify(c.companionNames);
   const summary = summarizeGroup(c.attending, c.extraAdults, c.children);
 
-  if (existing) {
-    // Atualização por WhatsApp sem token: gera token novo (o antigo deixa de valer).
-    const token = byToken ? existing.edit_token : newEditToken();
+  if (targetRow) {
+    const token = byToken ? targetRow.edit_token : newEditToken();
     await sql()`
       UPDATE rsvps SET
         edit_token = ${token}, invite_code = ${inviteCode}, full_name = ${c.fullName},
         whatsapp = ${c.whatsapp}, attending = ${c.attending}, extra_adults = ${c.extraAdults},
         children = ${c.children}, companion_names = ${names}::jsonb, message = ${c.message},
         consent_at = now(), updated_at = now()
-      WHERE id = ${existing.id}
+      WHERE id = ${targetRow.id}
     `;
     return { ok: true, editToken: token, updated: true, attending: c.attending, summary };
   }
@@ -254,17 +376,20 @@ export async function saveRsvp(payload: RsvpPayload): Promise<SaveResult> {
               ${c.children}, ${names}::jsonb, ${c.message}, now())
     `;
   } catch (err) {
-    // Corrida rara: duas submissões simultâneas com o mesmo WhatsApp.
     if ((err as { code?: string }).code === '23505') return saveRsvp({ ...payload, editToken: undefined });
     throw err;
   }
   return { ok: true, editToken: token, updated: false, attending: c.attending, summary };
 }
 
-/** Dados da própria confirmação (para pré-preencher a edição). */
-export async function getOwnRsvp(token: string) {
+/** Dados da própria confirmação (para pré-preencher a edição ou pelo código de convite). */
+export async function getOwnRsvp(token: string, inviteCode?: string) {
   await ensureSchema();
-  const row = await findByToken(token);
+  let row = token ? await findByToken(token) : null;
+  if (!row && inviteCode && isInviteCodeFormat(inviteCode)) {
+    const rows = (await sql()`SELECT * FROM rsvps WHERE invite_code = ${inviteCode} ORDER BY updated_at DESC LIMIT 1`) as RsvpRow[];
+    row = rows[0] ?? null;
+  }
   if (!row) return null;
   return {
     fullName: row.full_name,
@@ -279,7 +404,315 @@ export async function getOwnRsvp(token: string) {
 }
 
 /* ------------------------------------------------------------------ */
-/* Admin                                                               */
+/* Lista de Presentes (Cotas bem-humoradas, Produtos e Pix simbólico)  */
+/* ------------------------------------------------------------------ */
+
+interface GiftRow {
+  id: number;
+  title: string;
+  description: string | null;
+  kind: string;
+  price_cents: number;
+  total_slots: number;
+  claimed_slots: number;
+  product_url: string | null;
+  emoji: string | null;
+  active: boolean;
+  sort_order: number;
+}
+
+function toGiftItem(r: GiftRow): GiftItemRecord {
+  const total = Math.max(1, Number(r.total_slots) || 1);
+  const claimed = Math.max(0, Number(r.claimed_slots) || 0);
+  return {
+    id: r.id,
+    title: r.title,
+    description: r.description,
+    kind: r.kind === 'product' ? 'product' : 'quota',
+    priceCents: Math.max(0, Number(r.price_cents) || 0),
+    totalSlots: total,
+    claimedSlots: claimed,
+    availableSlots: Math.max(0, total - claimed),
+    productUrl: r.product_url,
+    emoji: r.emoji,
+    active: Boolean(r.active),
+    sortOrder: Number(r.sort_order) || 0,
+  };
+}
+
+export async function listPublicGifts(): Promise<GiftItemRecord[]> {
+  await ensureSchema();
+  const rows = (await sql()`
+    SELECT
+      g.*,
+      COALESCE((SELECT SUM(c.quantity)::int FROM gift_claims c WHERE c.gift_id = g.id), 0) AS claimed_slots
+    FROM gifts g
+    WHERE g.active = true
+    ORDER BY g.sort_order ASC, g.id ASC
+  `) as GiftRow[];
+  return rows.map(toGiftItem);
+}
+
+export async function listAllGiftsAdmin(): Promise<GiftItemRecord[]> {
+  await ensureSchema();
+  const rows = (await sql()`
+    SELECT
+      g.*,
+      COALESCE((SELECT SUM(c.quantity)::int FROM gift_claims c WHERE c.gift_id = g.id), 0) AS claimed_slots
+    FROM gifts g
+    ORDER BY g.sort_order ASC, g.id ASC
+  `) as GiftRow[];
+  return rows.map(toGiftItem);
+}
+
+export interface CreateGiftInput {
+  title: string;
+  description?: string;
+  kind: GiftKind;
+  /** Valor em reais da cota (para quota) ou valor estimado do produto (para product, pode ser 0) */
+  priceReais: number;
+  totalSlots: number;
+  productUrl?: string;
+  emoji?: string;
+}
+
+export async function createGift(input: CreateGiftInput): Promise<GiftItemRecord> {
+  await ensureSchema();
+  const title = input.title.trim().replace(/\s+/g, ' ').slice(0, 120);
+  if (title.length < 3) throw new Error('Informe um título para o presente.');
+  const description = input.description?.trim().slice(0, 300) || null;
+  const kind: GiftKind = input.kind === 'product' ? 'product' : 'quota';
+  const priceCents = Math.max(0, Math.round((Number(input.priceReais) || 0) * 100));
+  if (kind === 'quota' && priceCents < 100) {
+    throw new Error('Para presente em cotas via Pix, informe o valor de cada cota (ex.: 50).');
+  }
+  const totalSlots = Math.min(200, Math.max(1, Math.floor(Number(input.totalSlots) || 1)));
+  let productUrl: string | null = null;
+  if (kind === 'product' && input.productUrl?.trim()) {
+    const rawUrl = input.productUrl.trim();
+    if (!/^https?:\/\//i.test(rawUrl)) throw new Error('O link do produto deve começar com https://');
+    productUrl = rawUrl.slice(0, 500);
+  }
+  const emoji = input.emoji?.trim().slice(0, 8) || (kind === 'product' ? '🎁' : '✨');
+
+  const rows = (await sql()`
+    INSERT INTO gifts (title, description, kind, price_cents, total_slots, product_url, emoji)
+    VALUES (${title}, ${description}, ${kind}, ${priceCents}, ${totalSlots}, ${productUrl}, ${emoji})
+    RETURNING *, 0 AS claimed_slots
+  `) as GiftRow[];
+  return toGiftItem(rows[0]);
+}
+
+export async function deleteGift(id: number): Promise<void> {
+  if (!Number.isInteger(id) || id <= 0) return;
+  await ensureSchema();
+  await sql()`DELETE FROM gifts WHERE id = ${id}`;
+}
+
+export async function toggleGiftActive(id: number, active: boolean): Promise<void> {
+  if (!Number.isInteger(id) || id <= 0) return;
+  await ensureSchema();
+  await sql()`UPDATE gifts SET active = ${active} WHERE id = ${id}`;
+}
+
+/** Resolve a identidade do convidado a partir do convite ou do token de RSVP. */
+export async function resolveGuestIdentity(opts: {
+  inviteCode?: string;
+  editToken?: string;
+  fallbackName?: string;
+}): Promise<{ inviteCode: string | null; guestName: string } | null> {
+  await ensureSchema();
+  if (opts.inviteCode && isInviteCodeFormat(opts.inviteCode.toLowerCase())) {
+    const inv = await getInvite(opts.inviteCode.toLowerCase());
+    if (inv) {
+      const customName = opts.fallbackName?.trim().replace(/\s+/g, ' ').slice(0, 100);
+      return { inviteCode: inv.code, guestName: customName && customName.length >= 2 ? customName : inv.label };
+    }
+  }
+  if (opts.editToken) {
+    const rsvp = await findByToken(opts.editToken);
+    if (rsvp) {
+      return { inviteCode: rsvp.invite_code, guestName: rsvp.full_name };
+    }
+  }
+  return null;
+}
+
+export type ClaimGiftResult =
+  | { ok: true; claimToken: string; giftId: number | null; quantity: number; amountCents: number }
+  | { ok: false; status: number; error: string };
+
+export async function claimGift(params: {
+  giftId: number | null; // null = Pix simbólico livre
+  quantity?: number;
+  symbolicAmountReais?: number;
+  note?: string;
+  inviteCode?: string;
+  editToken?: string;
+  guestName?: string;
+}): Promise<ClaimGiftResult> {
+  await ensureSchema();
+  const identity = await resolveGuestIdentity({
+    inviteCode: params.inviteCode,
+    editToken: params.editToken,
+    fallbackName: params.guestName,
+  });
+
+  if (!identity) {
+    return {
+      ok: false,
+      status: 401,
+      error: 'Para reservar um presente ou cota, abra o site pelo link individual do seu convite (ou informe o código do seu convite ali em cima!).',
+    };
+  }
+
+  const note = params.note ? params.note.trim().slice(0, 350) : null;
+  const claimToken = newEditToken();
+
+  // Caso 1: Pix simbólico de valor livre (não consome cotas de item específico)
+  if (params.giftId === null) {
+    const cents = Math.max(0, Math.round((Number(params.symbolicAmountReais) || 0) * 100));
+    await sql()`
+      INSERT INTO gift_claims (claim_token, gift_id, invite_code, guest_name, quantity, amount_cents, note)
+      VALUES (${claimToken}, NULL, ${identity.inviteCode}, ${identity.guestName}, 1, ${cents}, ${note})
+    `;
+    return { ok: true, claimToken, giftId: null, quantity: 1, amountCents: cents };
+  }
+
+  // Caso 2: Reserva atômica de cota(s) ou produto
+  const giftId = Number(params.giftId);
+  const qty = Math.min(50, Math.max(1, Math.floor(Number(params.quantity) || 1)));
+  if (!Number.isInteger(giftId) || giftId <= 0) {
+    return { ok: false, status: 400, error: 'Presente inválido.' };
+  }
+
+  const inserted = (await sql()`
+    INSERT INTO gift_claims (claim_token, gift_id, invite_code, guest_name, quantity, amount_cents, note)
+    SELECT ${claimToken}, g.id, ${identity.inviteCode}, ${identity.guestName}, ${qty}, g.price_cents * ${qty}, ${note}
+    FROM gifts g
+    WHERE g.id = ${giftId}
+      AND g.active = true
+      AND COALESCE((SELECT SUM(c.quantity)::int FROM gift_claims c WHERE c.gift_id = g.id), 0) + ${qty} <= g.total_slots
+    RETURNING id, amount_cents
+  `) as { id: number; amount_cents: number }[];
+
+  if (!inserted[0]) {
+    return {
+      ok: false,
+      status: 409,
+      error: 'Ops! Alguém acabou de escolher esse presente ou não há mais essa quantidade de cotas disponível.',
+    };
+  }
+
+  return {
+    ok: true,
+    claimToken,
+    giftId,
+    quantity: qty,
+    amountCents: Number(inserted[0].amount_cents) || 0,
+  };
+}
+
+/** Lista as reservas feitas pelo próprio convidado (por tokens salvos ou pelo código do convite dele). */
+export async function listOwnClaims(opts: { inviteCode?: string; claimTokens?: string[] }) {
+  await ensureSchema();
+  const tokens = (opts.claimTokens ?? []).filter((t) => typeof t === 'string' && t.length >= 20 && t.length <= 64).slice(0, 30);
+  const code = opts.inviteCode && isInviteCodeFormat(opts.inviteCode.toLowerCase()) ? opts.inviteCode.toLowerCase() : null;
+
+  if (!code && tokens.length === 0) return [];
+
+  const rows = (await sql()`
+    SELECT c.claim_token, c.gift_id, c.quantity, c.amount_cents, c.created_at, g.title AS gift_title
+    FROM gift_claims c
+    LEFT JOIN gifts g ON g.id = c.gift_id
+    WHERE (${code}::text IS NOT NULL AND c.invite_code = ${code})
+       OR c.claim_token = ANY(${tokens}::text[])
+    ORDER BY c.created_at DESC
+  `) as {
+    claim_token: string;
+    gift_id: number | null;
+    quantity: number;
+    amount_cents: number;
+    created_at: string | Date;
+    gift_title: string | null;
+  }[];
+
+  return rows.map((r) => ({
+    claimToken: r.claim_token,
+    giftId: r.gift_id,
+    giftTitle: r.gift_title ?? 'Mimo / Pix simbólico',
+    quantity: r.quantity,
+    amountCents: r.amount_cents,
+    createdAt: iso(r.created_at),
+  }));
+}
+
+export async function cancelOwnClaim(claimToken: string): Promise<boolean> {
+  if (typeof claimToken !== 'string' || claimToken.length < 20 || claimToken.length > 64) return false;
+  await ensureSchema();
+  const rows = (await sql()`DELETE FROM gift_claims WHERE claim_token = ${claimToken} RETURNING id`) as { id: number }[];
+  return Boolean(rows[0]);
+}
+
+export async function listGiftClaimsAdmin(): Promise<GiftClaimRecord[]> {
+  await ensureSchema();
+  const rows = (await sql()`
+    SELECT
+      c.id,
+      c.claim_token,
+      c.gift_id,
+      g.title AS gift_title,
+      g.kind AS gift_kind,
+      c.invite_code,
+      i.label AS invite_label,
+      c.guest_name,
+      c.quantity,
+      c.amount_cents,
+      c.note,
+      c.created_at
+    FROM gift_claims c
+    LEFT JOIN gifts g ON g.id = c.gift_id
+    LEFT JOIN invites i ON i.code = c.invite_code
+    ORDER BY c.created_at DESC
+  `) as {
+    id: number;
+    claim_token: string;
+    gift_id: number | null;
+    gift_title: string | null;
+    gift_kind: string | null;
+    invite_code: string | null;
+    invite_label: string | null;
+    guest_name: string;
+    quantity: number;
+    amount_cents: number;
+    note: string | null;
+    created_at: string | Date;
+  }[];
+
+  return rows.map((r) => ({
+    id: r.id,
+    claimToken: r.claim_token,
+    giftId: r.gift_id,
+    giftTitle: r.gift_title,
+    giftKind: r.gift_id === null ? 'symbolic_pix' : r.gift_kind === 'product' ? 'product' : 'quota',
+    inviteCode: r.invite_code,
+    inviteLabel: r.invite_label,
+    guestName: r.guest_name,
+    quantity: r.quantity,
+    amountCents: r.amount_cents,
+    note: r.note,
+    createdAt: iso(r.created_at),
+  }));
+}
+
+export async function deleteGiftClaimAdmin(id: number): Promise<void> {
+  if (!Number.isInteger(id) || id <= 0) return;
+  await ensureSchema();
+  await sql()`DELETE FROM gift_claims WHERE id = ${id}`;
+}
+
+/* ------------------------------------------------------------------ */
+/* Admin Stats                                                         */
 /* ------------------------------------------------------------------ */
 
 export interface Stats {
@@ -325,4 +758,3 @@ export async function deleteRsvp(id: number): Promise<void> {
   await ensureSchema();
   await sql()`DELETE FROM rsvps WHERE id = ${id}`;
 }
-

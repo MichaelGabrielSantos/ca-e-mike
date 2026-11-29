@@ -3,7 +3,16 @@
 import { revalidatePath } from 'next/cache';
 import { checkPassword, clientIp, endSession, isAdmin, startSession, adminConfig } from '@/lib/auth';
 import { clearRateLimit, rateLimit } from '@/lib/db';
-import { createInvite, deleteInvite, deleteRsvp, updateSettings } from '@/lib/repo';
+import {
+  createGift,
+  createInvite,
+  deleteGift,
+  deleteGiftClaimAdmin,
+  deleteInvite,
+  deleteRsvp,
+  toggleGiftActive,
+  updateSettings,
+} from '@/lib/repo';
 
 export type ActionState = { error?: string; ok?: string } | undefined;
 
@@ -42,21 +51,32 @@ export async function saveSettingsAction(_prev: ActionState, form: FormData): Pr
   await requireAdmin();
   const max = Number(form.get('defaultMaxCompanions'));
   const open = form.get('rsvpOpen') === 'on';
+  const pixKey = String(form.get('pixKey') ?? '');
+  const pixReceiverName = String(form.get('pixReceiverName') ?? '');
+  const pixCity = String(form.get('pixCity') ?? '');
+
   if (!Number.isInteger(max) || max < 0 || max > 12) return { error: 'Limite deve ser entre 0 e 12.' };
-  await updateSettings({ defaultMaxCompanions: max, rsvpOpen: open });
+  await updateSettings({
+    defaultMaxCompanions: max,
+    rsvpOpen: open,
+    pixKey,
+    pixReceiverName,
+    pixCity,
+  });
   revalidatePath('/admin');
-  return { ok: 'Configurações salvas.' };
+  return { ok: 'Configurações e chave Pix salvas!' };
 }
 
 export async function createInviteAction(_prev: ActionState, form: FormData): Promise<ActionState> {
   await requireAdmin();
   const label = String(form.get('label') ?? '');
+  const phone = String(form.get('phone') ?? '');
   const max = Number(form.get('maxCompanions'));
   if (!Number.isInteger(max) || max < 0 || max > 12) return { error: 'Acompanhantes deve ser entre 0 e 12.' };
   try {
-    const inv = await createInvite(label, max);
+    const inv = await createInvite(label, max, phone);
     revalidatePath('/admin');
-    return { ok: `Convite criado: ${inv.code}` };
+    return { ok: `Convite criado para ${inv.label} (/c/${inv.code})` };
   } catch (e) {
     return { error: (e as Error).message };
   }
@@ -74,3 +94,60 @@ export async function deleteRsvpAction(id: number): Promise<void> {
   revalidatePath('/admin');
 }
 
+export async function createGiftAction(_prev: ActionState, form: FormData): Promise<ActionState> {
+  await requireAdmin();
+  const kind = String(form.get('kind') ?? 'quota') === 'product' ? 'product' : 'quota';
+  const title = String(form.get('title') ?? '');
+  const description = String(form.get('description') ?? '');
+  const emoji = String(form.get('emoji') ?? '');
+  const priceReais = Number(String(form.get('priceReais') ?? '0').replace(',', '.'));
+  const totalSlots = Number(form.get('totalSlots') ?? 1);
+  const productUrl = String(form.get('productUrl') ?? '');
+
+  try {
+    const gift = await createGift({
+      title,
+      description,
+      kind,
+      priceReais,
+      totalSlots,
+      productUrl,
+      emoji,
+    });
+    revalidatePath('/admin');
+    return { ok: `Presente adicionado: "${gift.title}"` };
+  } catch (e) {
+    return { error: (e as Error).message };
+  }
+}
+
+export async function seedSampleGiftAction(): Promise<void> {
+  await requireAdmin();
+  await createGift({
+    title: 'Coberta para o noivo dormir sempre coberto de razão',
+    description: 'Item raríssimo no mercado, mas a gente não perde a esperança.',
+    kind: 'quota',
+    priceReais: 50,
+    totalSlots: 6,
+    emoji: '🛌',
+  });
+  revalidatePath('/admin');
+}
+
+export async function toggleGiftAction(id: number, active: boolean): Promise<void> {
+  await requireAdmin();
+  await toggleGiftActive(id, active);
+  revalidatePath('/admin');
+}
+
+export async function deleteGiftAction(id: number): Promise<void> {
+  await requireAdmin();
+  await deleteGift(id);
+  revalidatePath('/admin');
+}
+
+export async function deleteGiftClaimAction(id: number): Promise<void> {
+  await requireAdmin();
+  await deleteGiftClaimAdmin(id);
+  revalidatePath('/admin');
+}

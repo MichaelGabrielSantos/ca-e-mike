@@ -13,8 +13,11 @@ Site convite digital desenvolvido em **Next.js 15 (App Router) + React 19 + Type
   3. **O Grande Dia** (`components/sections/BigDay.tsx`)
   4. **Informações Importantes** (`components/sections/ImportantInfo.tsx`)
   5. **Confirmação de Presença — RSVP** (`components/sections/Rsvp.tsx` + `components/rsvp/RsvpForm.tsx`)
-  6. **Lista de Presentes** (`components/sections/Gifts.tsx` + `components/gifts/GiftToggle.tsx`)
-- [`app/admin/page.tsx`](file:///c:/dev/Ecomforge/ca-e-mike/app/admin/page.tsx): Painel administrativo protegido (`/admin`) com métricas de confirmações, recusas, adultos, crianças, acompanhantes, valor estimado, exportação CSV e criador de links personalizados (`?convite=codigo`).
+  6. **Lista de Presentes — Cotas, Produtos e Pix Simbólico** (`components/sections/Gifts.tsx` + `components/gifts/GiftRegistry.tsx`)
+- [`app/admin/page.tsx`](file:///c:/dev/Ecomforge/ca-e-mike/app/admin/page.tsx): Painel administrativo protegido (`/admin`) com:
+  - **Convites individuais personalizados (`/c/codigo`):** mostra o nome da pessoa no Hero, no cartão do Grande Dia, no bilhete de Informações Importantes e no RSVP, além de acompanhar em tempo real quem já respondeu e permitir enviar o link direto pelo WhatsApp.
+  - **Gestão da Lista de Presentes & Chave Pix:** cadastro de presentes bem-humorados em cotas via Pix (com gerador automático de Pix Copia e Cola), produtos com link externo (que travam quando reservados para ninguém comprar repetido) e Pix simbólico de valor livre.
+  - **Métricas de RSVP e exportação para CSV.**
 
 ---
 

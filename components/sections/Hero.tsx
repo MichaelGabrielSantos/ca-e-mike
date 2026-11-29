@@ -3,6 +3,7 @@ import type { CSSProperties } from 'react';
 import { wedding } from '@/content/wedding';
 import { Doodle } from '@/components/ui/Doodles';
 import { CutoutPhoto } from '@/components/ui/Photos';
+import { HeroGuestSubheadline, HeroGuestTag } from '@/components/guest/PersonalizedBits';
 
 const v = (vars: Record<string, string>) => vars as CSSProperties;
 
@@ -29,6 +30,9 @@ export function Hero() {
       <div className="mx-auto grid w-full max-w-6xl flex-1 items-center gap-8 pt-5 lg:grid-cols-[1.02fr_0.98fr] lg:gap-14 lg:pt-2">
         {/* Coluna de texto */}
         <div className="relative z-10 order-2 text-center lg:order-1 lg:text-left">
+          <div>
+            <HeroGuestTag />
+          </div>
           <p className="anim-fade relative inline-block" style={v({ '--d': '.08s' })}>
             <span className="font-hand block -rotate-2 text-[clamp(2.8rem,12vw,5.4rem)] leading-[0.9] text-brick">
               {hero.eyebrow}
@@ -58,7 +62,7 @@ export function Hero() {
           </h1>
 
           <p className="anim-fade lead mx-auto mt-5 max-w-md lg:mx-0" style={v({ '--d': '.32s' })}>
-            {hero.subheadline}
+            <HeroGuestSubheadline fallback={hero.subheadline} />
           </p>
 
           <div

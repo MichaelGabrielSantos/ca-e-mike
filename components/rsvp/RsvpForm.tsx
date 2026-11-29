@@ -10,8 +10,7 @@ import {
   type RsvpPayload,
   type ValidationErrors,
 } from '@/lib/rsvp';
-
-const TOKEN_KEY = 'cm_rsvp_token';
+import { RSVP_TOKEN_KEY, safeLocal, useGuest } from '@/components/guest/GuestContext';
 
 interface Copy {
   successYes: string;
@@ -19,16 +18,11 @@ interface Copy {
   closedText: string;
 }
 
-interface PublicConfig {
-  rsvpOpen: boolean;
-  maxCompanions: number;
-  invite: { code: string; label: string } | null;
-}
-
 type Phase = 'loading' | 'form' | 'submitting' | 'done';
 
 export function RsvpForm({ copy }: { copy: Copy }) {
-  const [config, setConfig] = useState<PublicConfig>({ rsvpOpen: true, maxCompanions: 1, invite: null });
+  const { ready, rsvpOpen, maxCompanions, invite, saveEditToken, setGuestRsvpName, applyInviteCode } = useGuest();
+
   const [phase, setPhase] = useState<Phase>('loading');
   const [isUpdate, setIsUpdate] = useState(false);
   const [hasPrevious, setHasPrevious] = useState(false);
@@ -42,32 +36,50 @@ export function RsvpForm({ copy }: { copy: Copy }) {
   const [message, setMessage] = useState('');
   const [consent, setConsent] = useState(false);
 
+  const [showCodeBox, setShowCodeBox] = useState(false);
+  const [manualCode, setManualCode] = useState('');
+  const [codeMsg, setCodeMsg] = useState<string | null>(null);
+
   const [errors, setErrors] = useState<ValidationErrors>({});
   const [serverError, setServerError] = useState<string | null>(null);
-  const [result, setResult] = useState<{ attending: boolean; adults: number; children: number; total: number; estimatedTotal: number } | null>(null);
+  const [result, setResult] = useState<{
+    attending: boolean;
+    adults: number;
+    children: number;
+    total: number;
+    estimatedTotal: number;
+  } | null>(null);
 
   const topRef = useRef<HTMLDivElement>(null);
   const uid = useId();
 
-  /* Carrega configuração do convite e confirmação anterior (se houver) */
+  /* Pré-preenche o nome a partir do convite individual caso seja nome completo e o campo esteja vazio */
   useEffect(() => {
+    if (invite && !fullName && !hasPrevious) {
+      const clean = invite.label.trim();
+      if (clean.includes(' ') && !/\b(fam[ií]lia|casal|\be\b|&)\b/i.test(clean)) {
+        setFullName(clean);
+      }
+    }
+  }, [invite, fullName, hasPrevious]);
+
+  /* Carrega confirmação anterior (por token salvo ou pelo convite individual) */
+  useEffect(() => {
+    if (!ready) return;
     let cancelled = false;
-    const code = new URLSearchParams(window.location.search).get('convite') ?? '';
-    const token = safeStorage.get(TOKEN_KEY);
+    const token = safeLocal.get(RSVP_TOKEN_KEY);
+    const code = invite?.code ?? '';
 
     (async () => {
-      try {
-        const cfgRes = await fetch(`/api/config${code ? `?convite=${encodeURIComponent(code)}` : ''}`);
-        if (cfgRes.ok && !cancelled) setConfig(await cfgRes.json());
-      } catch {
-        /* segue com o padrão */
-      }
-      if (token) {
+      if (token || code) {
         try {
-          const r = await fetch('/api/rsvp/mine', { headers: { 'x-edit-token': token } });
+          const r = await fetch(`/api/rsvp/mine${code ? `?convite=${encodeURIComponent(code)}` : ''}`, {
+            headers: token ? { 'x-edit-token': token } : undefined,
+          });
           if (r.ok && !cancelled) {
             const { rsvp } = await r.json();
             setFullName(rsvp.fullName);
+            setGuestRsvpName(rsvp.fullName);
             setWhatsapp(maskWhatsapp(rsvp.whatsapp));
             setAttending(rsvp.attending);
             setExtraAdults(rsvp.extraAdults);
@@ -81,23 +93,36 @@ export function RsvpForm({ copy }: { copy: Copy }) {
             setIsUpdate(true);
             return;
           }
-          if (r.status === 404) safeStorage.remove(TOKEN_KEY);
+          if (r.status === 404 && token && !code) {
+            safeLocal.remove(RSVP_TOKEN_KEY);
+          }
         } catch {
           /* ignora */
         }
       }
       if (!cancelled) setPhase('form');
     })();
+
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [ready, invite?.code, setGuestRsvpName]);
 
-  const max = config.maxCompanions;
+  const max = maxCompanions;
   const companionsCount = extraAdults + children;
   const summary = useMemo(() => summarizeGroup(attending === true, extraAdults, children), [attending, extraAdults, children]);
 
-  // mantém a lista de nomes do tamanho certo
+  // Ajusta caso o limite mude ao aplicar um código de convite
+  useEffect(() => {
+    if (extraAdults + children > max) {
+      const nextExtra = Math.min(extraAdults, max);
+      const nextKids = Math.min(children, Math.max(0, max - nextExtra));
+      setExtraAdults(nextExtra);
+      setChildren(nextKids);
+    }
+  }, [max, extraAdults, children]);
+
+  // Mantém a lista de nomes do tamanho certo
   useEffect(() => {
     setNames((prev) => {
       const next = prev.slice(0, companionsCount);
@@ -115,10 +140,22 @@ export function RsvpForm({ copy }: { copy: Copy }) {
       children: attending ? children : 0,
       companionNames: attending ? names : [],
       message: message.trim() || undefined,
-      inviteCode: config.invite?.code,
-      editToken: safeStorage.get(TOKEN_KEY) ?? undefined,
+      inviteCode: invite?.code,
+      editToken: safeLocal.get(RSVP_TOKEN_KEY) ?? undefined,
       consent,
     };
+  }
+
+  async function onApplyCode(e: FormEvent) {
+    e.preventDefault();
+    setCodeMsg(null);
+    const res = await applyInviteCode(manualCode);
+    if (!res.ok) {
+      setCodeMsg(res.error ?? 'Código inválido.');
+    } else {
+      setShowCodeBox(false);
+      setManualCode('');
+    }
   }
 
   async function onSubmit(e: FormEvent) {
@@ -151,7 +188,8 @@ export function RsvpForm({ copy }: { copy: Copy }) {
         if (data.fields) focusFirstError();
         return;
       }
-      safeStorage.set(TOKEN_KEY, data.editToken);
+      saveEditToken(data.editToken);
+      setGuestRsvpName(fullName.trim());
       setIsUpdate(Boolean(data.updated) || hasPrevious);
       setHasPrevious(true);
       setResult({ attending: data.attending, ...data.summary });
@@ -178,15 +216,15 @@ export function RsvpForm({ copy }: { copy: Copy }) {
 
   /* ------------------------------------------------------------------ */
 
-  if (phase === 'loading') {
+  if (phase === 'loading' || !ready) {
     return (
       <div ref={topRef} className="flex min-h-[22rem] items-center justify-center" aria-busy="true" aria-live="polite">
-        <span className="font-hand animate-pulse text-2xl text-brick/70">abrindo o envelope...</span>
+        <span className="font-hand animate-pulse text-2xl text-brick/70">abrindo o seu convite...</span>
       </div>
     );
   }
 
-  if (!config.rsvpOpen && phase !== 'done') {
+  if (!rsvpOpen && phase !== 'done') {
     return (
       <div ref={topRef} className="py-10 text-center">
         <p className="font-serif text-2xl text-ink">{copy.closedText}</p>
@@ -210,6 +248,11 @@ export function RsvpForm({ copy }: { copy: Copy }) {
           )}
         </div>
         {isUpdate && <p className="mb-2 text-sm font-semibold tracking-wide text-ink/55 uppercase">resposta atualizada ✓</p>}
+        {invite && (
+          <p className="mb-1 text-sm font-medium text-wine/80">
+            Convite de <strong>{invite.label}</strong>
+          </p>
+        )}
         <p className="font-hand mx-auto max-w-md text-[2.1rem] leading-[1.1] text-brick sm:text-[2.5rem]">
           {result.attending ? copy.successYes : copy.successNo}
         </p>
@@ -223,7 +266,9 @@ export function RsvpForm({ copy }: { copy: Copy }) {
         <button type="button" onClick={editAgain} className="btn-ghost mt-8">
           Alterar minha resposta
         </button>
-        <p className="mt-3 text-sm text-ink/55">Mudou alguma coisa? Pode atualizar quando quiser, deste mesmo aparelho ou usando o mesmo WhatsApp.</p>
+        <p className="mt-3 text-sm text-ink/55">
+          Mudou alguma coisa? Pode atualizar quando quiser pelo link do seu convite ou deste mesmo aparelho.
+        </p>
       </div>
     );
   }
@@ -232,11 +277,49 @@ export function RsvpForm({ copy }: { copy: Copy }) {
 
   return (
     <div ref={topRef} className="scroll-mt-24">
-      {config.invite && (
-        <p className="font-hand mb-6 text-center text-2xl text-brick">
-          Oi, {config.invite.label}! <span aria-hidden="true">💌</span>
-        </p>
+      {invite ? (
+        <div className="mb-6 rounded-2xl border border-dashed border-brick/35 bg-[#fdead5]/70 px-4 py-3.5 text-center">
+          <p className="font-hand text-3xl text-brick">
+            Oi, {invite.label}! <span aria-hidden="true">💌</span>
+          </p>
+          <p className="mt-0.5 text-xs text-ink/65">
+            Seu convite personalizado está ativo
+            {max > 0 ? ` (direito a até ${max} acompanhante${max > 1 ? 's' : ''})` : ' (convite individual)'}.
+          </p>
+        </div>
+      ) : (
+        <div className="mb-6 text-center">
+          {!showCodeBox ? (
+            <button
+              type="button"
+              onClick={() => setShowCodeBox(true)}
+              className="text-xs font-semibold text-wine underline decoration-brick/40 decoration-wavy underline-offset-4 hover:text-brick"
+            >
+              Recebeu um link ou código de convite individual? Clique aqui
+            </button>
+          ) : (
+            <form onSubmit={onApplyCode} className="rounded-2xl border border-dashed border-ink/20 bg-[#fdf8f1] p-3.5 text-left">
+              <label htmlFor={`${uid}-code`} className="block text-xs font-semibold text-ink">
+                Cole o código ou o link que enviamos pra você:
+              </label>
+              <div className="mt-2 flex gap-2">
+                <input
+                  id={`${uid}-code`}
+                  value={manualCode}
+                  onChange={(e) => setManualCode(e.target.value)}
+                  placeholder="Ex.: k7m4p9x"
+                  className="field py-2 text-sm"
+                />
+                <button type="submit" className="btn-primary min-h-10 shrink-0 px-4 text-sm">
+                  Ativar
+                </button>
+              </div>
+              {codeMsg && <p className="mt-1.5 text-xs font-medium text-brick">{codeMsg}</p>}
+            </form>
+          )}
+        </div>
       )}
+
       {hasPrevious && (
         <p className="mb-6 rounded-xl bg-brick/8 px-4 py-3 text-center text-sm text-ink">
           Você já respondeu antes. Ajuste o que precisar e envie de novo, que a gente atualiza!
@@ -246,7 +329,9 @@ export function RsvpForm({ copy }: { copy: Copy }) {
       <form onSubmit={onSubmit} noValidate className="space-y-7">
         {/* Vem ou não vem */}
         <fieldset>
-          <legend className="field-label mb-3 text-center sm:text-left">Você vem?</legend>
+          <legend className="field-label mb-3 text-center sm:text-left">
+            {invite ? `${invite.label}, podemos contar com você?` : 'Você vem?'}
+          </legend>
           <div className="grid gap-3 sm:grid-cols-2">
             <ChoiceCard
               name={`${uid}-attending`}
@@ -269,7 +354,7 @@ export function RsvpForm({ copy }: { copy: Copy }) {
 
         {attending !== null && (
           <div className="anim-fade space-y-6">
-            <Field id={`${uid}-name`} label="Nome completo" error={errors.fullName}>
+            <Field id={`${uid}-name`} label="Seu nome completo" error={errors.fullName}>
               <input
                 id={`${uid}-name`}
                 className="field"
@@ -325,7 +410,11 @@ export function RsvpForm({ copy }: { copy: Copy }) {
                         max={max - extraAdults}
                       />
                     </div>
-                    {errors.companions && <p className="field-error" role="alert">{errors.companions}</p>}
+                    {errors.companions && (
+                      <p className="field-error" role="alert">
+                        {errors.companions}
+                      </p>
+                    )}
 
                     {companionsCount > 0 && (
                       <div className="mt-5 space-y-3">
@@ -335,7 +424,9 @@ export function RsvpForm({ copy }: { copy: Copy }) {
                           const label = isKid ? `Criança ${i - extraAdults + 1}` : `Adulto ${i + 1}`;
                           return (
                             <div key={i}>
-                              <label htmlFor={`${uid}-c${i}`} className="sr-only">{label}</label>
+                              <label htmlFor={`${uid}-c${i}`} className="sr-only">
+                                {label}
+                              </label>
                               <div className="relative">
                                 <span className="pointer-events-none absolute top-1/2 left-4 -translate-y-1/2 text-xs font-bold tracking-wide text-ink/45 uppercase">
                                   {isKid ? '🧒' : '🙂'}
@@ -354,7 +445,11 @@ export function RsvpForm({ copy }: { copy: Copy }) {
                             </div>
                           );
                         })}
-                        {errors.companionNames && <p className="field-error" role="alert">{errors.companionNames}</p>}
+                        {errors.companionNames && (
+                          <p className="field-error" role="alert">
+                            {errors.companionNames}
+                          </p>
+                        )}
                       </div>
                     )}
                   </fieldset>
@@ -368,7 +463,11 @@ export function RsvpForm({ copy }: { copy: Copy }) {
               </div>
             )}
 
-            <Field id={`${uid}-msg`} label={attending ? 'Quer deixar um recadinho? (opcional)' : 'Quer deixar um recado pra gente? (opcional)'} error={errors.message}>
+            <Field
+              id={`${uid}-msg`}
+              label={attending ? 'Quer deixar um recadinho? (opcional)' : 'Quer deixar um recado pra gente? (opcional)'}
+              error={errors.message}
+            >
               <textarea
                 id={`${uid}-msg`}
                 className="field min-h-24 resize-y"
@@ -392,7 +491,11 @@ export function RsvpForm({ copy }: { copy: Copy }) {
                   Tudo bem guardar esses dados <strong className="font-semibold text-ink">só para organizar a festa</strong>. Apenas os noivos têm acesso, e eles serão apagados depois do casamento.
                 </span>
               </label>
-              {errors.consent && <p className="field-error" role="alert">{errors.consent}</p>}
+              {errors.consent && (
+                <p className="field-error" role="alert">
+                  {errors.consent}
+                </p>
+              )}
             </div>
 
             {serverError && (
@@ -409,7 +512,9 @@ export function RsvpForm({ copy }: { copy: Copy }) {
         )}
 
         {attending === null && serverError && (
-          <p className="text-center text-sm font-medium text-brick" role="alert">{serverError}</p>
+          <p className="text-center text-sm font-medium text-brick" role="alert">
+            {serverError}
+          </p>
         )}
       </form>
     </div>
@@ -466,11 +571,27 @@ function Field({ id, label, error, hint, children }: { id: string; label: string
   );
 }
 
-function ChoiceCard({ name, checked, onChange, title, hint, emoji }: { name: string; checked: boolean; onChange: () => void; title: string; hint: string; emoji: string }) {
+function ChoiceCard({
+  name,
+  checked,
+  onChange,
+  title,
+  hint,
+  emoji,
+}: {
+  name: string;
+  checked: boolean;
+  onChange: () => void;
+  title: string;
+  hint: string;
+  emoji: string;
+}) {
   return (
     <label
       className={`group relative flex cursor-pointer items-center gap-4 rounded-2xl border-[1.5px] px-4 py-4 transition-all duration-300 ${
-        checked ? 'border-brick bg-brick/[0.06] shadow-[0_6px_18px_-10px_rgb(168_61_48/0.6)]' : 'border-ink/15 bg-[#fdf8f1] hover:border-ink/35'
+        checked
+          ? 'border-brick bg-brick/[0.06] shadow-[0_6px_18px_-10px_rgb(168_61_48/0.6)]'
+          : 'border-ink/15 bg-[#fdf8f1] hover:border-ink/35'
       }`}
     >
       <input type="radio" name={name} checked={checked} onChange={onChange} className="peer sr-only" />
@@ -533,27 +654,3 @@ function StepBtn({ children, label, disabled, onClick }: { children: ReactNode; 
     </button>
   );
 }
-
-const safeStorage = {
-  get(k: string) {
-    try {
-      return window.localStorage.getItem(k);
-    } catch {
-      return null;
-    }
-  },
-  set(k: string, v: string) {
-    try {
-      window.localStorage.setItem(k, v);
-    } catch {
-      /* modo privado */
-    }
-  },
-  remove(k: string) {
-    try {
-      window.localStorage.removeItem(k);
-    } catch {
-      /* modo privado */
-    }
-  },
-};

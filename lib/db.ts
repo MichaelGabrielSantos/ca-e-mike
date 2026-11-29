@@ -9,12 +9,16 @@ export class DbNotConfiguredError extends Error {
 
 let client: NeonQueryFunction<false, false> | null = null;
 
+function resolveDbUrl(): string | undefined {
+  return process.env.DATABASE_URL || process.env.POSTGRES_URL;
+}
+
 export function isDbConfigured(): boolean {
-  return Boolean(process.env.DATABASE_URL);
+  return Boolean(resolveDbUrl());
 }
 
 export function sql(): NeonQueryFunction<false, false> {
-  const url = process.env.DATABASE_URL;
+  const url = resolveDbUrl();
   if (!url) throw new DbNotConfiguredError();
   client ??= neon(url);
   return client;
@@ -22,7 +26,7 @@ export function sql(): NeonQueryFunction<false, false> {
 
 let schemaReady: Promise<void> | null = null;
 
-/** Cria as tabelas se ainda não existirem (idempotente, roda uma vez por instância). */
+/** Cria e atualiza as tabelas se ainda não existirem (idempotente, roda uma vez por instância). */
 export function ensureSchema(): Promise<void> {
   schemaReady ??= createSchema().catch((err) => {
     schemaReady = null;
@@ -40,9 +44,12 @@ async function createSchema(): Promise<void> {
   await q`CREATE TABLE IF NOT EXISTS invites (
     code           text PRIMARY KEY,
     label          text NOT NULL,
+    phone          text,
     max_companions integer NOT NULL DEFAULT 0,
     created_at     timestamptz NOT NULL DEFAULT now()
   )`;
+  await q`ALTER TABLE invites ADD COLUMN IF NOT EXISTS phone text`;
+
   await q`CREATE TABLE IF NOT EXISTS rsvps (
     id              serial PRIMARY KEY,
     edit_token      text NOT NULL UNIQUE,
@@ -58,6 +65,35 @@ async function createSchema(): Promise<void> {
     created_at      timestamptz NOT NULL DEFAULT now(),
     updated_at      timestamptz NOT NULL DEFAULT now()
   )`;
+
+  await q`CREATE TABLE IF NOT EXISTS gifts (
+    id              serial PRIMARY KEY,
+    title           text NOT NULL,
+    description     text,
+    kind            text NOT NULL DEFAULT 'quota',
+    price_cents     integer NOT NULL DEFAULT 5000,
+    total_slots     integer NOT NULL DEFAULT 1,
+    product_url     text,
+    emoji           text,
+    active          boolean NOT NULL DEFAULT true,
+    sort_order      integer NOT NULL DEFAULT 0,
+    created_at      timestamptz NOT NULL DEFAULT now()
+  )`;
+
+  await q`CREATE TABLE IF NOT EXISTS gift_claims (
+    id              serial PRIMARY KEY,
+    claim_token     text NOT NULL UNIQUE,
+    gift_id         integer REFERENCES gifts(id) ON DELETE CASCADE,
+    invite_code     text REFERENCES invites(code) ON DELETE SET NULL,
+    guest_name      text NOT NULL,
+    quantity        integer NOT NULL DEFAULT 1,
+    amount_cents    integer NOT NULL DEFAULT 0,
+    note            text,
+    created_at      timestamptz NOT NULL DEFAULT now()
+  )`;
+  await q`CREATE INDEX IF NOT EXISTS gift_claims_gift_idx ON gift_claims (gift_id)`;
+  await q`CREATE INDEX IF NOT EXISTS gift_claims_invite_idx ON gift_claims (invite_code)`;
+
   await q`CREATE TABLE IF NOT EXISTS rate_events (
     id     serial PRIMARY KEY,
     bucket text NOT NULL,
@@ -65,9 +101,13 @@ async function createSchema(): Promise<void> {
     at     timestamptz NOT NULL DEFAULT now()
   )`;
   await q`CREATE INDEX IF NOT EXISTS rate_events_lookup ON rate_events (bucket, key, at)`;
+
   await q`INSERT INTO settings (key, value) VALUES
-    ('default_max_companions', '1'),
-    ('rsvp_open', '1')
+    ('default_max_companions', '0'),
+    ('rsvp_open', '1'),
+    ('pix_key', ''),
+    ('pix_receiver_name', 'Michael e Camila'),
+    ('pix_city', 'Sao Paulo')
     ON CONFLICT (key) DO NOTHING`;
 }
 
@@ -102,4 +142,3 @@ export async function rateLimit(bucket: string, rawKey: string, max: number, win
 export async function clearRateLimit(bucket: string, rawKey: string): Promise<void> {
   await sql()`DELETE FROM rate_events WHERE bucket = ${bucket} AND key = ${hashKey(rawKey)}`;
 }
-

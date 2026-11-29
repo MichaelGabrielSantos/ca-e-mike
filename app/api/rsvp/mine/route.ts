@@ -4,12 +4,13 @@ import { getOwnRsvp } from '@/lib/repo';
 
 export const dynamic = 'force-dynamic';
 
-/** Retorna apenas a confirmação dona do token enviado no header. */
+/** Retorna apenas a confirmação dona do token ou vinculada ao código único do convite. */
 export async function GET(req: Request) {
   const token = req.headers.get('x-edit-token') ?? '';
-  if (!token) return NextResponse.json({ error: 'Não encontrado.' }, { status: 404 });
+  const code = new URL(req.url).searchParams.get('convite')?.trim().toLowerCase() ?? '';
+  if (!token && !code) return NextResponse.json({ error: 'Não encontrado.' }, { status: 404 });
   try {
-    const rsvp = await getOwnRsvp(token);
+    const rsvp = await getOwnRsvp(token, code || undefined);
     if (!rsvp) return NextResponse.json({ error: 'Não encontrado.' }, { status: 404 });
     return NextResponse.json({ rsvp });
   } catch (err) {
@@ -18,4 +19,3 @@ export async function GET(req: Request) {
     return NextResponse.json({ error: 'Erro.' }, { status: 500 });
   }
 }
-
