@@ -11,6 +11,8 @@ import {
   deleteInvite,
   deleteRsvp,
   toggleGiftActive,
+  updateInviteMaxCompanions,
+  updateRsvpAdmin,
   updateSettings,
 } from '@/lib/repo';
 
@@ -82,10 +84,36 @@ export async function createInviteAction(_prev: ActionState, form: FormData): Pr
   }
 }
 
+export async function updateInviteCompanionsAction(code: string, maxCompanions: number): Promise<void> {
+  await requireAdmin();
+  await updateInviteMaxCompanions(code, maxCompanions);
+  revalidatePath('/admin');
+}
+
 export async function deleteInviteAction(code: string): Promise<void> {
   await requireAdmin();
   await deleteInvite(code);
   revalidatePath('/admin');
+}
+
+export async function updateRsvpAdminAction(
+  id: number,
+  data: {
+    fullName: string;
+    attending: boolean;
+    extraAdults: number;
+    children: number;
+    companionNames: string[];
+  },
+): Promise<{ error?: string }> {
+  await requireAdmin();
+  try {
+    await updateRsvpAdmin(id, data);
+    revalidatePath('/admin');
+    return {};
+  } catch (e) {
+    return { error: (e as Error).message };
+  }
 }
 
 export async function deleteRsvpAction(id: number): Promise<void> {
@@ -103,6 +131,7 @@ export async function createGiftAction(_prev: ActionState, form: FormData): Prom
   const priceReais = Number(String(form.get('priceReais') ?? '0').replace(',', '.'));
   const totalSlots = Number(form.get('totalSlots') ?? 1);
   const productUrl = String(form.get('productUrl') ?? '');
+  const imageUrl = String(form.get('imageUrl') ?? '');
 
   try {
     const gift = await createGift({
@@ -112,6 +141,7 @@ export async function createGiftAction(_prev: ActionState, form: FormData): Prom
       priceReais,
       totalSlots,
       productUrl,
+      imageUrl,
       emoji,
     });
     revalidatePath('/admin');

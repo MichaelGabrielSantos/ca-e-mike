@@ -21,7 +21,7 @@ interface Copy {
 type Phase = 'loading' | 'form' | 'submitting' | 'done';
 
 export function RsvpForm({ copy }: { copy: Copy }) {
-  const { ready, rsvpOpen, maxCompanions, invite, saveEditToken, setGuestRsvpName, applyInviteCode } = useGuest();
+  const { ready, rsvpOpen, maxCompanions, invite, saveEditToken, setGuestRsvpName } = useGuest();
 
   const [phase, setPhase] = useState<Phase>('loading');
   const [isUpdate, setIsUpdate] = useState(false);
@@ -35,10 +35,6 @@ export function RsvpForm({ copy }: { copy: Copy }) {
   const [names, setNames] = useState<string[]>([]);
   const [message, setMessage] = useState('');
   const [consent, setConsent] = useState(false);
-
-  const [showCodeBox, setShowCodeBox] = useState(false);
-  const [manualCode, setManualCode] = useState('');
-  const [codeMsg, setCodeMsg] = useState<string | null>(null);
 
   const [errors, setErrors] = useState<ValidationErrors>({});
   const [serverError, setServerError] = useState<string | null>(null);
@@ -144,18 +140,6 @@ export function RsvpForm({ copy }: { copy: Copy }) {
       editToken: safeLocal.get(RSVP_TOKEN_KEY) ?? undefined,
       consent,
     };
-  }
-
-  async function onApplyCode(e: FormEvent) {
-    e.preventDefault();
-    setCodeMsg(null);
-    const res = await applyInviteCode(manualCode);
-    if (!res.ok) {
-      setCodeMsg(res.error ?? 'Código inválido.');
-    } else {
-      setShowCodeBox(false);
-      setManualCode('');
-    }
   }
 
   async function onSubmit(e: FormEvent) {
@@ -277,46 +261,14 @@ export function RsvpForm({ copy }: { copy: Copy }) {
 
   return (
     <div ref={topRef} className="scroll-mt-24">
-      {invite ? (
+      {invite && (
         <div className="mb-6 rounded-2xl border border-dashed border-brick/35 bg-[#fdead5]/70 px-4 py-3.5 text-center">
           <p className="font-hand text-3xl text-brick">
             Oi, {invite.label}! <span aria-hidden="true">💌</span>
           </p>
           <p className="mt-0.5 text-xs text-ink/65">
-            Seu convite personalizado está ativo
-            {max > 0 ? ` (direito a até ${max} acompanhante${max > 1 ? 's' : ''})` : ' (convite individual)'}.
+            {max > 0 ? `Seu convite inclui até ${max} acompanhante${max > 1 ? 's' : ''}.` : 'Convite individual especial pra você.'}
           </p>
-        </div>
-      ) : (
-        <div className="mb-6 text-center">
-          {!showCodeBox ? (
-            <button
-              type="button"
-              onClick={() => setShowCodeBox(true)}
-              className="text-xs font-semibold text-wine underline decoration-brick/40 decoration-wavy underline-offset-4 hover:text-brick"
-            >
-              Recebeu um link ou código de convite individual? Clique aqui
-            </button>
-          ) : (
-            <form onSubmit={onApplyCode} className="rounded-2xl border border-dashed border-ink/20 bg-[#fdf8f1] p-3.5 text-left">
-              <label htmlFor={`${uid}-code`} className="block text-xs font-semibold text-ink">
-                Cole o código ou o link que enviamos pra você:
-              </label>
-              <div className="mt-2 flex gap-2">
-                <input
-                  id={`${uid}-code`}
-                  value={manualCode}
-                  onChange={(e) => setManualCode(e.target.value)}
-                  placeholder="Ex.: k7m4p9x"
-                  className="field py-2 text-sm"
-                />
-                <button type="submit" className="btn-primary min-h-10 shrink-0 px-4 text-sm">
-                  Ativar
-                </button>
-              </div>
-              {codeMsg && <p className="mt-1.5 text-xs font-medium text-brick">{codeMsg}</p>}
-            </form>
-          )}
         </div>
       )}
 
@@ -390,21 +342,23 @@ export function RsvpForm({ copy }: { copy: Copy }) {
               <div className="space-y-6">
                 {max > 0 ? (
                   <fieldset className="rounded-2xl border border-dashed border-ink/20 p-4 sm:p-5">
-                    <legend className="px-1 text-sm font-semibold text-ink">Quem vem com você?</legend>
-                    <p className="mb-4 text-sm text-ink/60">
-                      Seu convite inclui até <strong className="text-ink">{max} acompanhante{max > 1 ? 's' : ''}</strong>.
+                    <legend className="px-1 text-sm font-semibold text-ink">
+                      Vai incluir cônjuge ou crianças?
+                    </legend>
+                    <p className="mb-4 text-sm text-ink/65">
+                      Você pode incluir até <strong className="text-ink">{max} pessoa{max > 1 ? 's' : ''}</strong> além de você neste convite.
                     </p>
                     <div className="space-y-3">
                       <Stepper
-                        label="Acompanhantes adultos"
-                        hint={formatBRL(PRICING.adult) + ' por pessoa'}
+                        label="Adultos extras (ex.: cônjuge)"
+                        hint={formatBRL(PRICING.adult) + ' · almoço completo'}
                         value={extraAdults}
                         onChange={setExtraAdults}
                         max={max - children}
                       />
                       <Stepper
                         label="Crianças"
-                        hint={formatBRL(PRICING.child) + ' por criança'}
+                        hint={formatBRL(PRICING.child) + ' · almoço completo'}
                         value={children}
                         onChange={setChildren}
                         max={max - extraAdults}
@@ -535,8 +489,8 @@ function GroupSummaryCard({ adults, kids, total }: { adults: number; kids: numbe
           <dd className="font-serif text-2xl text-ink">{formatBRL(total)}</dd>
         </div>
       </dl>
-      <p className="mt-3 text-xs leading-relaxed text-ink/60">
-        É só uma estimativa para ajudar na organização. Nada é cobrado por aqui: a comemoração é com comanda individual no restaurante.
+      <p className="mt-3 text-xs leading-relaxed text-ink/65">
+        Valor do <strong>almoço completo</strong> (inclui entrada, prato principal, sobremesa e bebidas), pago em comanda individual no restaurante no dia. Nada é cobrado aqui pelo site.
       </p>
     </div>
   );

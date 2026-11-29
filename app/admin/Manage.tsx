@@ -3,7 +3,12 @@
 import { useActionState, useEffect, useMemo, useRef, useState, useTransition } from 'react';
 import type { InviteWithStatus, Settings } from '@/lib/repo';
 import { maskWhatsapp } from '@/lib/rsvp';
-import { createInviteAction, deleteInviteAction, saveSettingsAction } from './actions';
+import {
+  createInviteAction,
+  deleteInviteAction,
+  saveSettingsAction,
+  updateInviteCompanionsAction,
+} from './actions';
 
 export function SettingsForm({ settings }: { settings: Settings }) {
   const [state, action, pending] = useActionState(saveSettingsAction, undefined);
@@ -21,7 +26,7 @@ export function SettingsForm({ settings }: { settings: Settings }) {
 
       <div className="mt-5">
         <label htmlFor="defmax" className="field-label">
-          Acompanhantes (sem link individual)
+          Pessoas extras permitidas (sem link individual)
         </label>
         <input
           id="defmax"
@@ -33,7 +38,7 @@ export function SettingsForm({ settings }: { settings: Settings }) {
           className="field max-w-28"
         />
         <p className="mt-1 text-xs text-ink/55">
-          Vale caso alguém abra o site sem link individual (0 = convite individual).
+          Vale só se alguém abrir o site geral sem o link individual (0 = individual).
         </p>
       </div>
 
@@ -100,11 +105,13 @@ export function InviteManager({ invites }: { invites: InviteWithStatus[] }) {
   const [state, action, pending] = useActionState(createInviteAction, undefined);
   const formRef = useRef<HTMLFormElement>(null);
   const [phoneInput, setPhoneInput] = useState('');
+  const [allowFamily, setAllowFamily] = useState(false);
+  const [familySlots, setFamilySlots] = useState('2');
   const [origin, setOrigin] = useState('');
   const [copied, setCopied] = useState<string | null>(null);
   const [filter, setFilter] = useState<InviteFilter>('all');
   const [search, setSearch] = useState('');
-  const [delPending, start] = useTransition();
+  const [mutPending, start] = useTransition();
 
   useEffect(() => setOrigin(window.location.origin), []);
   useEffect(() => {
@@ -157,9 +164,9 @@ export function InviteManager({ invites }: { invites: InviteWithStatus[] }) {
     <div className="rounded-2xl bg-[#fdf8f1] p-5 ring-1 ring-ink/5">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <div>
-          <h2 className="font-serif text-2xl text-ink">Convites individuais personalizados</h2>
+          <h2 className="font-serif text-2xl text-ink">Convites individuais &amp; famílias</h2>
           <p className="mt-1 text-sm text-ink/60">
-            Gere um convite para cada convidado/família. O site exibe o nome da pessoa no convite e mostra aqui quem já respondeu!
+            Escolha para cada convidado se o convite é <strong>individual</strong> ou se <strong>pode incluir cônjuge/crianças</strong> (e quantas pessoas). Você também pode alterar esse limite depois na lista abaixo!
           </p>
         </div>
         {invites.length > 0 && (
@@ -169,55 +176,88 @@ export function InviteManager({ invites }: { invites: InviteWithStatus[] }) {
         )}
       </div>
 
-      <form ref={formRef} action={action} className="mt-4 grid gap-3 sm:grid-cols-[1.4fr_1fr_7.5rem_auto] sm:items-end">
-        <div>
-          <label htmlFor="inv-label" className="field-label text-xs">
-            Nome no convite
-          </label>
-          <input
-            id="inv-label"
-            name="label"
-            required
-            maxLength={80}
-            placeholder="Ex.: Tia Lu / Lucas / Pedro e Ana"
-            className="field py-2.5 text-sm"
-          />
+      <form ref={formRef} action={action} className="mt-4 space-y-3 rounded-xl border border-ink/10 bg-cream/65 p-4">
+        <input type="hidden" name="maxCompanions" value={allowFamily ? Math.max(1, Number(familySlots) || 1) : 0} />
+
+        <div className="grid gap-3 sm:grid-cols-2">
+          <div>
+            <label htmlFor="inv-label" className="field-label text-xs">
+              Nome do convidado (como aparece no convite)
+            </label>
+            <input
+              id="inv-label"
+              name="label"
+              required
+              maxLength={80}
+              placeholder="Ex.: Tia Lu / Lucas / Tio João"
+              className="field py-2.5 text-sm"
+            />
+          </div>
+          <div>
+            <label htmlFor="inv-phone" className="field-label text-xs">
+              WhatsApp (opcional, para envio em 1 clique)
+            </label>
+            <input
+              id="inv-phone"
+              name="phone"
+              type="tel"
+              value={phoneInput}
+              onChange={(e) => setPhoneInput(maskWhatsapp(e.target.value))}
+              placeholder="(11) 91234-5678"
+              className="field py-2.5 text-sm"
+            />
+          </div>
         </div>
-        <div>
-          <label htmlFor="inv-phone" className="field-label text-xs">
-            WhatsApp (opcional)
-          </label>
-          <input
-            id="inv-phone"
-            name="phone"
-            type="tel"
-            value={phoneInput}
-            onChange={(e) => setPhoneInput(maskWhatsapp(e.target.value))}
-            placeholder="(11) 91234-5678"
-            className="field py-2.5 text-sm"
-          />
+
+        {/* Escolha clara: Individual vs Pode incluir outras pessoas */}
+        <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-xs font-semibold text-ink">Pode incluir outras pessoas?</span>
+            <div className="inline-flex rounded-full bg-ink/8 p-1 text-xs font-semibold">
+              <button
+                type="button"
+                onClick={() => setAllowFamily(false)}
+                className={`rounded-full px-3.5 py-1.5 transition-colors ${
+                  !allowFamily ? 'bg-[#fdf8f1] text-ink shadow-xs' : 'text-ink/60 hover:text-ink'
+                }`}
+              >
+                Só a pessoa (individual)
+              </button>
+              <button
+                type="button"
+                onClick={() => setAllowFamily(true)}
+                className={`rounded-full px-3.5 py-1.5 transition-colors ${
+                  allowFamily ? 'bg-[#fdf8f1] text-brick shadow-xs' : 'text-ink/60 hover:text-ink'
+                }`}
+              >
+                Sim (cônjuge / crianças)
+              </button>
+            </div>
+
+            {allowFamily && (
+              <div className="flex items-center gap-1.5">
+                <label htmlFor="inv-slots" className="text-xs text-ink/70">
+                  Até quantas extras:
+                </label>
+                <input
+                  id="inv-slots"
+                  type="number"
+                  min={1}
+                  max={12}
+                  value={familySlots}
+                  onChange={(e) => setFamilySlots(e.target.value)}
+                  className="field w-18 py-1.5 text-center text-sm"
+                />
+              </div>
+            )}
+          </div>
+
+          <button className="btn-primary min-h-10 px-5 text-sm" disabled={pending}>
+            {pending ? 'Gerando...' : 'Gerar convite'}
+          </button>
         </div>
-        <div>
-          <label htmlFor="inv-max" className="field-label text-xs">
-            Acompanhantes
-          </label>
-          <input
-            id="inv-max"
-            name="maxCompanions"
-            type="number"
-            min={0}
-            max={12}
-            defaultValue={0}
-            className="field py-2.5 text-sm"
-          />
-        </div>
-        <button className="btn-primary min-h-[2.85rem] px-5 text-sm" disabled={pending}>
-          {pending ? 'Gerando...' : 'Gerar convite'}
-        </button>
       </form>
-      <p className="mt-1.5 text-xs text-ink/50">
-        Dica: <strong>0 acompanhantes</strong> = convite individual (só a pessoa). <strong>1+</strong> = quantas pessoas extras ela pode levar além dela.
-      </p>
+
       {state?.error && <p className="field-error">{state.error}</p>}
       {state?.ok && <p className="mt-2 text-sm font-medium text-emerald-800">{state.ok}</p>}
 
@@ -250,7 +290,7 @@ export function InviteManager({ invites }: { invites: InviteWithStatus[] }) {
             </div>
           </div>
 
-          <ul className={`mt-4 divide-y divide-ink/8 ${delPending ? 'opacity-60' : ''}`}>
+          <ul className={`mt-4 divide-y divide-ink/8 ${mutPending ? 'opacity-60' : ''}`}>
             {filtered.map((inv) => (
               <li key={inv.code} className="flex flex-wrap items-center justify-between gap-3 py-3.5">
                 <div className="min-w-0">
@@ -279,12 +319,36 @@ export function InviteManager({ invites }: { invites: InviteWithStatus[] }) {
                       </span>
                     )}
                   </div>
-                  <p className="mt-0.5 text-xs text-ink/55">
-                    {inv.maxCompanions === 0
-                      ? 'convite individual'
-                      : `até ${inv.maxCompanions} acompanhante${inv.maxCompanions > 1 ? 's' : ''}`}{' '}
-                    · <code>/c/{inv.code}</code>
-                  </p>
+
+                  {/* Controle inline de quantas pessoas esse convidado pode incluir */}
+                  <div className="mt-1.5 flex flex-wrap items-center gap-2 text-xs text-ink/65">
+                    <span className="inline-flex items-center gap-1.5 rounded-full bg-paper/80 px-2.5 py-0.5">
+                      <button
+                        type="button"
+                        disabled={inv.maxCompanions <= 0 || mutPending}
+                        onClick={() => start(() => updateInviteCompanionsAction(inv.code, Math.max(0, inv.maxCompanions - 1)))}
+                        className="font-bold text-ink hover:text-brick disabled:opacity-30"
+                        title="Diminuir pessoas extras permitidas"
+                      >
+                        −
+                      </button>
+                      <span className="font-medium text-ink">
+                        {inv.maxCompanions === 0
+                          ? 'Individual (0 extras)'
+                          : `Pode incluir +${inv.maxCompanions} pessoa${inv.maxCompanions > 1 ? 's' : ''}`}
+                      </span>
+                      <button
+                        type="button"
+                        disabled={inv.maxCompanions >= 12 || mutPending}
+                        onClick={() => start(() => updateInviteCompanionsAction(inv.code, Math.min(12, inv.maxCompanions + 1)))}
+                        className="font-bold text-ink hover:text-brick disabled:opacity-30"
+                        title="Aumentar pessoas extras permitidas"
+                      >
+                        +
+                      </button>
+                    </span>
+                    <code className="text-ink/45">/c/{inv.code}</code>
+                  </div>
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2">

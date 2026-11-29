@@ -55,7 +55,7 @@ async function createSchema(): Promise<void> {
     edit_token      text NOT NULL UNIQUE,
     invite_code     text REFERENCES invites(code) ON DELETE SET NULL,
     full_name       text NOT NULL,
-    whatsapp        text NOT NULL UNIQUE,
+    whatsapp        text NOT NULL,
     attending       boolean NOT NULL,
     extra_adults    integer NOT NULL DEFAULT 0,
     children        integer NOT NULL DEFAULT 0,
@@ -65,6 +65,8 @@ async function createSchema(): Promise<void> {
     created_at      timestamptz NOT NULL DEFAULT now(),
     updated_at      timestamptz NOT NULL DEFAULT now()
   )`;
+  await q`ALTER TABLE rsvps DROP CONSTRAINT IF EXISTS rsvps_whatsapp_key`;
+  await q`CREATE INDEX IF NOT EXISTS rsvps_whatsapp_idx ON rsvps (whatsapp)`;
 
   await q`CREATE TABLE IF NOT EXISTS gifts (
     id              serial PRIMARY KEY,
@@ -74,11 +76,13 @@ async function createSchema(): Promise<void> {
     price_cents     integer NOT NULL DEFAULT 5000,
     total_slots     integer NOT NULL DEFAULT 1,
     product_url     text,
+    image_url       text,
     emoji           text,
     active          boolean NOT NULL DEFAULT true,
     sort_order      integer NOT NULL DEFAULT 0,
     created_at      timestamptz NOT NULL DEFAULT now()
   )`;
+  await q`ALTER TABLE gifts ADD COLUMN IF NOT EXISTS image_url text`;
 
   await q`CREATE TABLE IF NOT EXISTS gift_claims (
     id              serial PRIMARY KEY,

@@ -1,5 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import { ensureSchema, sql } from './db';
+import { scrapeProductPreview } from './og-scraper';
 import {
   HARD_MAX_COMPANIONS,
   PRICING,
@@ -65,6 +66,7 @@ export interface GiftItemRecord {
   claimedSlots: number;
   availableSlots: number;
   productUrl: string | null;
+  imageUrl: string | null;
   emoji: string | null;
   active: boolean;
   sortOrder: number;
@@ -282,6 +284,13 @@ export async function createInvite(label: string, maxCompanions: number, rawPhon
   throw new Error('Não foi possível gerar um código. Tente de novo.');
 }
 
+export async function updateInviteMaxCompanions(code: string, maxCompanions: number): Promise<void> {
+  if (!isInviteCodeFormat(code)) return;
+  await ensureSchema();
+  const max = clampCompanions(maxCompanions);
+  await sql()`UPDATE invites SET max_companions = ${max} WHERE code = ${code}`;
+}
+
 export async function deleteInvite(code: string): Promise<void> {
   if (!isInviteCodeFormat(code)) return;
   await ensureSchema();
@@ -306,11 +315,6 @@ async function findByToken(token: string): Promise<RsvpRow | null> {
   return rows[0] ?? null;
 }
 
-async function findByWhatsapp(whatsapp: string): Promise<RsvpRow | null> {
-  const rows = (await sql()`SELECT * FROM rsvps WHERE whatsapp = ${whatsapp}`) as RsvpRow[];
-  return rows[0] ?? null;
-}
-
 export async function saveRsvp(payload: RsvpPayload): Promise<SaveResult> {
   await ensureSchema();
   const settings = await getSettings();
@@ -320,27 +324,20 @@ export async function saveRsvp(payload: RsvpPayload): Promise<SaveResult> {
 
   const whatsapp = normalizeWhatsapp(payload.whatsapp);
   const byToken = payload.editToken ? await findByToken(payload.editToken) : null;
-  const byPhone = whatsapp ? await findByWhatsapp(whatsapp) : null;
-
-  if (byToken && byPhone && byToken.id !== byPhone.id) {
-    return {
-      ok: false,
-      status: 409,
-      error: 'Esse WhatsApp já está em outra confirmação. Use o número da sua primeira resposta ou fale com a gente.',
-      fields: { whatsapp: 'Esse número já foi usado em outra confirmação.' },
-    };
-  }
-  const existing = byToken ?? byPhone;
 
   const requestedInvite = isInviteCodeFormat(payload.inviteCode) ? await getInvite(payload.inviteCode) : null;
-  const inviteCode = requestedInvite?.code ?? existing?.invite_code ?? null;
+  const inviteCode = requestedInvite?.code ?? byToken?.invite_code ?? null;
   const invite = requestedInvite ?? (inviteCode ? await getInvite(inviteCode) : null);
 
-  // Se o convite já foi respondido por outra pessoa em outro aparelho, atualiza o registro daquele convite!
-  let targetRow = existing;
+  // Busca registro anterior pelo token, pelo código do convite ou (se sem convite) pelo mesmo WhatsApp
+  let targetRow = byToken;
   if (!targetRow && inviteCode) {
     const byInvite = (await sql()`SELECT * FROM rsvps WHERE invite_code = ${inviteCode} ORDER BY updated_at DESC LIMIT 1`) as RsvpRow[];
     if (byInvite[0]) targetRow = byInvite[0];
+  }
+  if (!targetRow && !inviteCode && whatsapp) {
+    const byPhone = (await sql()`SELECT * FROM rsvps WHERE whatsapp = ${whatsapp} AND invite_code IS NULL ORDER BY updated_at DESC LIMIT 1`) as RsvpRow[];
+    if (byPhone[0]) targetRow = byPhone[0];
   }
 
   const maxCompanions = invite ? invite.maxCompanions : settings.defaultMaxCompanions;
@@ -416,24 +413,30 @@ interface GiftRow {
   total_slots: number;
   claimed_slots: number;
   product_url: string | null;
+  image_url: string | null;
   emoji: string | null;
   active: boolean;
   sort_order: number;
 }
 
-function toGiftItem(r: GiftRow): GiftItemRecord {
+function toGiftItem(r: GiftRow, hideQuotaClaims = false): GiftItemRecord {
+  const kind: GiftKind = r.kind === 'product' ? 'product' : 'quota';
   const total = Math.max(1, Number(r.total_slots) || 1);
-  const claimed = Math.max(0, Number(r.claimed_slots) || 0);
+  const rawClaimed = Math.max(0, Number(r.claimed_slots) || 0);
+  const claimed = hideQuotaClaims && kind === 'quota' ? 0 : rawClaimed;
+  const available = kind === 'quota' ? 99 : Math.max(0, total - rawClaimed);
+
   return {
     id: r.id,
     title: r.title,
     description: r.description,
-    kind: r.kind === 'product' ? 'product' : 'quota',
+    kind,
     priceCents: Math.max(0, Number(r.price_cents) || 0),
     totalSlots: total,
     claimedSlots: claimed,
-    availableSlots: Math.max(0, total - claimed),
+    availableSlots: available,
     productUrl: r.product_url,
+    imageUrl: r.image_url ?? null,
     emoji: r.emoji,
     active: Boolean(r.active),
     sortOrder: Number(r.sort_order) || 0,
@@ -450,7 +453,7 @@ export async function listPublicGifts(): Promise<GiftItemRecord[]> {
     WHERE g.active = true
     ORDER BY g.sort_order ASC, g.id ASC
   `) as GiftRow[];
-  return rows.map(toGiftItem);
+  return rows.map((r) => toGiftItem(r, true));
 }
 
 export async function listAllGiftsAdmin(): Promise<GiftItemRecord[]> {
@@ -462,7 +465,7 @@ export async function listAllGiftsAdmin(): Promise<GiftItemRecord[]> {
     FROM gifts g
     ORDER BY g.sort_order ASC, g.id ASC
   `) as GiftRow[];
-  return rows.map(toGiftItem);
+  return rows.map((r) => toGiftItem(r, false));
 }
 
 export interface CreateGiftInput {
@@ -471,15 +474,27 @@ export interface CreateGiftInput {
   kind: GiftKind;
   /** Valor em reais da cota (para quota) ou valor estimado do produto (para product, pode ser 0) */
   priceReais: number;
-  totalSlots: number;
+  totalSlots?: number;
   productUrl?: string;
+  imageUrl?: string;
   emoji?: string;
+}
+
+function sanitizeImageInput(raw?: string): string | null {
+  const s = (raw ?? '').trim();
+  if (!s) return null;
+  if (/^data:image\/(webp|jpeg|jpg|png|gif);base64,/i.test(s)) {
+    if (s.length > 500_000) throw new Error('A imagem enviada é muito grande. Tente uma imagem menor.');
+    return s;
+  }
+  if (/^https?:\/\//i.test(s) || s.startsWith('/')) {
+    return s.slice(0, 1000);
+  }
+  return null;
 }
 
 export async function createGift(input: CreateGiftInput): Promise<GiftItemRecord> {
   await ensureSchema();
-  const title = input.title.trim().replace(/\s+/g, ' ').slice(0, 120);
-  if (title.length < 3) throw new Error('Informe um título para o presente.');
   const description = input.description?.trim().slice(0, 300) || null;
   const kind: GiftKind = input.kind === 'product' ? 'product' : 'quota';
   const priceCents = Math.max(0, Math.round((Number(input.priceReais) || 0) * 100));
@@ -493,11 +508,25 @@ export async function createGift(input: CreateGiftInput): Promise<GiftItemRecord
     if (!/^https?:\/\//i.test(rawUrl)) throw new Error('O link do produto deve começar com https://');
     productUrl = rawUrl.slice(0, 500);
   }
+
+  let imageUrl = sanitizeImageInput(input.imageUrl);
+  let autoTitle: string | null = null;
+
+  // Se for produto com link e nenhuma foto manual foi enviada, extrai automaticamente da página da loja!
+  if (productUrl && (!imageUrl || input.title.trim().length < 3)) {
+    const scraped = await scrapeProductPreview(productUrl);
+    if (!imageUrl && scraped.imageUrl) imageUrl = scraped.imageUrl.slice(0, 1000);
+    if (scraped.title) autoTitle = scraped.title;
+  }
+
+  const finalTitle = (input.title.trim() || autoTitle || '').replace(/\s+/g, ' ').slice(0, 120);
+  if (finalTitle.length < 3) throw new Error('Informe um título para o presente.');
+
   const emoji = input.emoji?.trim().slice(0, 8) || (kind === 'product' ? '🎁' : '✨');
 
   const rows = (await sql()`
-    INSERT INTO gifts (title, description, kind, price_cents, total_slots, product_url, emoji)
-    VALUES (${title}, ${description}, ${kind}, ${priceCents}, ${totalSlots}, ${productUrl}, ${emoji})
+    INSERT INTO gifts (title, description, kind, price_cents, total_slots, product_url, image_url, emoji)
+    VALUES (${finalTitle}, ${description}, ${kind}, ${priceCents}, ${totalSlots}, ${productUrl}, ${imageUrl}, ${emoji})
     RETURNING *, 0 AS claimed_slots
   `) as GiftRow[];
   return toGiftItem(rows[0]);
@@ -515,25 +544,29 @@ export async function toggleGiftActive(id: number, active: boolean): Promise<voi
   await sql()`UPDATE gifts SET active = ${active} WHERE id = ${id}`;
 }
 
-/** Resolve a identidade do convidado a partir do convite ou do token de RSVP. */
+/** Resolve a identidade do convidado a partir do convite, do RSVP ou do nome informado. */
 export async function resolveGuestIdentity(opts: {
   inviteCode?: string;
   editToken?: string;
   fallbackName?: string;
 }): Promise<{ inviteCode: string | null; guestName: string } | null> {
   await ensureSchema();
+  const customName = opts.fallbackName?.trim().replace(/\s+/g, ' ').slice(0, 100);
+
   if (opts.inviteCode && isInviteCodeFormat(opts.inviteCode.toLowerCase())) {
     const inv = await getInvite(opts.inviteCode.toLowerCase());
     if (inv) {
-      const customName = opts.fallbackName?.trim().replace(/\s+/g, ' ').slice(0, 100);
       return { inviteCode: inv.code, guestName: customName && customName.length >= 2 ? customName : inv.label };
     }
   }
   if (opts.editToken) {
     const rsvp = await findByToken(opts.editToken);
     if (rsvp) {
-      return { inviteCode: rsvp.invite_code, guestName: rsvp.full_name };
+      return { inviteCode: rsvp.invite_code, guestName: customName && customName.length >= 2 ? customName : rsvp.full_name };
     }
+  }
+  if (customName && customName.length >= 2) {
+    return { inviteCode: null, guestName: customName };
   }
   return null;
 }
@@ -561,8 +594,8 @@ export async function claimGift(params: {
   if (!identity) {
     return {
       ok: false,
-      status: 401,
-      error: 'Para reservar um presente ou cota, abra o site pelo link individual do seu convite (ou informe o código do seu convite ali em cima!).',
+      status: 422,
+      error: 'Escreve seu nome rapidinho para a gente saber de quem veio o presente 🙂',
     };
   }
 
@@ -592,7 +625,10 @@ export async function claimGift(params: {
     FROM gifts g
     WHERE g.id = ${giftId}
       AND g.active = true
-      AND COALESCE((SELECT SUM(c.quantity)::int FROM gift_claims c WHERE c.gift_id = g.id), 0) + ${qty} <= g.total_slots
+      AND (
+        g.kind = 'quota'
+        OR COALESCE((SELECT SUM(c.quantity)::int FROM gift_claims c WHERE c.gift_id = g.id), 0) + ${qty} <= g.total_slots
+      )
     RETURNING id, amount_cents
   `) as { id: number; amount_cents: number }[];
 
@@ -751,6 +787,42 @@ export async function listRsvps(): Promise<Rsvp[]> {
     ORDER BY r.updated_at DESC
   `) as RsvpRow[];
   return rows.map(toRsvp);
+}
+
+export async function updateRsvpAdmin(
+  id: number,
+  input: {
+    fullName: string;
+    attending: boolean;
+    extraAdults: number;
+    children: number;
+    companionNames: string[];
+  },
+): Promise<void> {
+  if (!Number.isInteger(id) || id <= 0) return;
+  await ensureSchema();
+  const fullName = input.fullName.trim().replace(/\s+/g, ' ').slice(0, 120);
+  if (fullName.length < 2) throw new Error('Informe o nome.');
+  const attending = Boolean(input.attending);
+  const extraAdults = attending ? clampCompanions(input.extraAdults) : 0;
+  const children = attending ? clampCompanions(input.children) : 0;
+  const names = attending
+    ? input.companionNames
+        .map((n) => n.trim().replace(/\s+/g, ' ').slice(0, 120))
+        .filter(Boolean)
+    : [];
+  const namesJson = JSON.stringify(names);
+
+  await sql()`
+    UPDATE rsvps
+    SET full_name = ${fullName},
+        attending = ${attending},
+        extra_adults = ${extraAdults},
+        children = ${children},
+        companion_names = ${namesJson}::jsonb,
+        updated_at = now()
+    WHERE id = ${id}
+  `;
 }
 
 export async function deleteRsvp(id: number): Promise<void> {

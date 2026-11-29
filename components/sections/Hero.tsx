@@ -16,15 +16,12 @@ export function Hero() {
       className="relative flex min-h-[100svh] flex-col overflow-hidden px-5 pb-12 sm:px-8"
       style={{ paddingTop: 'max(env(safe-area-inset-top), 1.25rem)' }}
     >
-      {/* Barra superior discreta: assinatura + atalho para o RSVP */}
+      {/* Barra superior discreta: assinatura + data */}
       <div className="anim-fade mx-auto flex w-full max-w-6xl items-center justify-between text-ink/75">
         <span className="font-hand text-3xl text-brick">{couple.signature}</span>
-        <a
-          href="#rsvp"
-          className="text-sm font-semibold underline decoration-brick/45 decoration-wavy underline-offset-4 transition-colors hover:text-brick"
-        >
-          Confirmar presença
-        </a>
+        <span className="font-hand text-2xl text-wine/80">
+          {date.isDefined ? (date.stampText ?? date.label) : date.pendingText}
+        </span>
       </div>
 
       <div className="mx-auto grid w-full max-w-6xl flex-1 items-center gap-8 pt-5 lg:grid-cols-[1.02fr_0.98fr] lg:gap-14 lg:pt-2">
@@ -164,6 +161,27 @@ export function Hero() {
           />
         </div>
       </div>
+
+      {/* Indicador visual animado convidando a descer a tela */}
+      <a
+        href="#historia"
+        aria-label="Role para ver o convite completo"
+        className="anim-fade group mx-auto mt-6 flex flex-col items-center gap-1.5 text-ink/65 transition-colors hover:text-brick lg:mt-3"
+        style={v({ '--d': '.65s' })}
+      >
+        <span className="font-hand text-xl text-brick">desça para abrir o convite</span>
+        <span className="relative flex h-9 w-5 items-start justify-center rounded-full border-[1.75px] border-brick/65 p-1">
+          <span className="anim-scroll-wheel h-2 w-1 rounded-full bg-brick" />
+        </span>
+        <span className="flex flex-col items-center -space-y-2 text-brick" aria-hidden="true">
+          <svg viewBox="0 0 16 10" className="anim-chevron-1 h-3 w-4" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+            <path d="M2 2l6 6 6-6" />
+          </svg>
+          <svg viewBox="0 0 16 10" className="anim-chevron-2 h-3 w-4" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+            <path d="M2 2l6 6 6-6" />
+          </svg>
+        </span>
+      </a>
     </header>
   );
 }
@@ -193,8 +211,8 @@ function DateStamp() {
     >
       <div>
         <span className="block text-[0.6rem] font-bold tracking-[0.22em] uppercase opacity-80">save the date</span>
-        <span className="font-hand mt-0.5 block text-[1.55rem] leading-[0.95]">
-          {date.isDefined ? date.label : date.pendingText}
+        <span className="font-hand mt-0.5 block px-1 text-[1.45rem] leading-[0.95]">
+          {date.isDefined ? (date.stampText ?? date.label) : date.pendingText}
         </span>
         <Doodle name="heartFilled" className="mx-auto mt-1 h-3.5 w-3.5" />
       </div>

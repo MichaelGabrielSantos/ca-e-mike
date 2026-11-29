@@ -44,8 +44,8 @@ export const wedding = {
   },
 
   seo: {
-    title: 'Michael & Camila vão casar! · Save the Date',
-    description: 'A gente vai casar! E queremos muito ter você com a gente nesse dia.',
+    title: 'Michael & Camila · 27.02.2027',
+    description: 'A gente vai casar! Sábado, 27 de fevereiro de 2027 — queremos muito ter você com a gente nesse dia.',
   },
 
   hero: {
@@ -82,22 +82,25 @@ export const wedding = {
    * "Data em breve." e "A definir" (sem contagem regressiva).
    */
   date: {
-    isDefined: false,
-    /** Ex.: 'Sábado, 12 de setembro de 2027' */
-    label: 'A definir',
-    /** Ex.: '12h30' */
-    time: 'A definir',
+    isDefined: true,
+    /** Texto curto dentro do carimbo redondo do Hero */
+    stampText: '27.02.2027',
+    /** Como aparece na seção O Grande Dia e no preview */
+    label: 'Sábado, 27 de fevereiro de 2027',
+    time: 'Horário de almoço',
     pendingText: 'Data em breve.',
   },
 
   venue: {
-    /** Troque pelo nome do restaurante quando estiver definido */
-    name: 'Restaurante',
-    /** Ex.: 'Rua Tal, 123 · Bairro · Cidade' (null = ainda não definido) */
-    address: null as string | null,
+    name: 'Mézi',
+    handle: '@espaco_mezi',
+    instagramUrl: 'https://www.instagram.com/espaco_mezi/',
+    menuUrl: 'https://livemenu.app/menu/6883db19a7a893fd38f271c1',
+    address: 'Rua das Caneleiras, 500 · Bairro Jardim, Santo André - SP',
     pendingNote: 'Nome e endereço serão adicionados em breve.',
-    /** Link do Google Maps (null = esconde o botão "Como chegar") */
-    mapsUrl: null as string | null,
+    mapsUrl: 'https://www.google.com/maps/search/?api=1&query=M%C3%A9zi+Rua+das+Caneleiras+500+Santo+Andr%C3%A9',
+    mapsEmbedUrl:
+      'https://www.google.com/maps/embed?pb=!1m18!1m12!1m3!1d3654.806235177692!2d-46.54242482466823!3d-23.64710927874069!2m3!1f0!2f0!3f0!3m2!1i1024!2i768!4f13.1!3m3!1m2!1s0x94ce43003dea19a1%3A0x828a98da2d260c4d!2zTcOpemk!5e0!3m2!1spt-BR!2sbr!4v1795936459198!5m2!1spt-BR!2sbr',
   },
 
   story: {
@@ -195,11 +198,10 @@ export const wedding = {
 
   importantInfo: {
     eyebrow: 'um recadinho importante',
-    title: 'Pra todo mundo se organizar com calma',
-    // Os valores (R$ 250 / R$ 125) aparecem logo após o primeiro parágrafo
-    // e vêm de PRICING em lib/rsvp.ts, para nunca ficarem diferentes do RSVP.
+    title: 'Sobre o nosso almoço',
+    includedItems: ['Entrada', 'Prato principal', 'Sobremesa', 'Bebidas'],
     paragraphs: [
-      'Um detalhe importante para organizarmos tudo com carinho: nossa comemoração será em um restaurante, com consumo e comanda individual.',
+      'Um detalhe importante para organizarmos tudo com carinho: nossa comemoração será um almoço completo no restaurante Mézi, com comanda individual.',
       'Queremos que todos saibam dessa informação com antecedência para que possam se organizar tranquilamente.',
     ],
     closing:
