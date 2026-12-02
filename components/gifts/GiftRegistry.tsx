@@ -54,7 +54,15 @@ function formatCents(cents: number): string {
   return reais.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 }
 
-export function GiftRegistry({ emptyText, externalListUrl }: { emptyText: string; externalListUrl: string | null }) {
+export function GiftRegistry({
+  buttonLabel,
+  emptyText,
+  externalListUrl,
+}: {
+  buttonLabel: string;
+  emptyText: string;
+  externalListUrl: string | null;
+}) {
   const { invite, editToken, guestDisplayName, pix: contextPix } = useGuest();
 
   const [open, setOpen] = useState(false);
@@ -115,7 +123,7 @@ export function GiftRegistry({ emptyText, externalListUrl }: { emptyText: string
     try {
       await navigator.clipboard.writeText(text);
     } catch {
-      window.prompt('Copie o código abaixo:', text);
+      window.prompt('Copie abaixo:', text);
     }
     setCopiedLabel(tag);
     setTimeout(() => setCopiedLabel(null), 2200);
@@ -137,7 +145,7 @@ export function GiftRegistry({ emptyText, externalListUrl }: { emptyText: string
     setFeedback(null);
     const chosenName = (guestDisplayName || manualName).trim();
     if (chosenName.length < 2) {
-      setFeedback({ type: 'err', text: 'Escreve seu nome rapidinho para a gente saber de quem veio o carinho 🙂' });
+      setFeedback({ type: 'err', text: 'Informe seu nome para podermos agradecer depois.' });
       return;
     }
 
@@ -159,7 +167,7 @@ export function GiftRegistry({ emptyText, externalListUrl }: { emptyText: string
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        setFeedback({ type: 'err', text: data.error ?? 'Não foi possível confirmar agora.' });
+        setFeedback({ type: 'err', text: data.error ?? 'Não foi possível registrar agora.' });
         await fetchGifts();
         return;
       }
@@ -169,20 +177,18 @@ export function GiftRegistry({ emptyText, externalListUrl }: { emptyText: string
       setSymbolicValue('');
       setFeedback({
         type: 'ok',
-        text: gift
-          ? `Muito obrigado pelo carinho, ${chosenName}! Registramos seu presente "${gift.title}" ♥`
-          : `Muito obrigado pelo carinho, ${chosenName}! Recebemos seu recadinho ♥`,
+        text: `Muito obrigado pelo carinho, ${chosenName}! ♥`,
       });
       await fetchGifts();
     } catch {
-      setFeedback({ type: 'err', text: 'Erro de conexão. Confere a internet e tenta de novo?' });
+      setFeedback({ type: 'err', text: 'Erro de conexão. Confira a internet e tente novamente.' });
     } finally {
       setSubmitting(false);
     }
   }
 
   async function undoClaim(token: string) {
-    if (!window.confirm('Deseja desfazer essa escolha?')) return;
+    if (!window.confirm('Deseja desmarcar esta sugestão?')) return;
     try {
       const res = await fetch(`/api/gifts?token=${encodeURIComponent(token)}`, { method: 'DELETE' });
       if (res.ok) {
@@ -197,15 +203,15 @@ export function GiftRegistry({ emptyText, externalListUrl }: { emptyText: string
   const hasAnyOption = gifts.length > 0 || Boolean(pix?.key) || Boolean(externalListUrl);
 
   return (
-    <div className="mt-7">
+    <div className="mt-6">
       <button
         type="button"
-        className="btn-ghost text-ink/85"
+        className="btn-ghost min-h-11 px-5 text-sm text-ink/75"
         aria-expanded={open}
         aria-controls={panelId}
         onClick={() => setOpen((o) => !o)}
       >
-        {open ? 'Fechar sugestões de presentes' : 'Ver lista de presentes'}
+        {open ? 'Ocultar sugestões' : buttonLabel}
         <svg
           viewBox="0 0 20 20"
           className={`h-4 w-4 transition-transform duration-300 ${open ? 'rotate-180' : ''}`}
@@ -227,16 +233,11 @@ export function GiftRegistry({ emptyText, externalListUrl }: { emptyText: string
         inert={!open}
       >
         <div className="overflow-hidden">
-          <div className="pt-8 text-left">
-            {/* Lembrete acolhedor de zero obrigação */}
-            <div className="mx-auto mb-7 max-w-2xl rounded-2xl border border-dashed border-brick/30 bg-[#fdead5]/55 px-5 py-4 text-center text-sm leading-relaxed text-ink-soft">
-              <strong className="font-semibold text-ink">Lembrete de coração:</strong> não precisa se preocupar em dar presente — ter você à mesa com a gente já é tudo! Mas, se quiser fazer um mimo, preparamos cotas bem-humoradas via Pix, sugestões de presentes e Pix simbólico de qualquer valor.
-            </div>
-
+          <div className="pt-6 text-left">
             {feedback && (
               <div
                 role="status"
-                className={`mx-auto mb-6 max-w-2xl rounded-2xl px-4 py-3.5 text-sm font-medium ${
+                className={`mb-4 rounded-xl px-4 py-3 text-sm font-medium ${
                   feedback.type === 'ok'
                     ? 'border border-emerald-800/20 bg-emerald-50 text-emerald-950'
                     : 'bg-brick/10 text-wine'
@@ -247,78 +248,210 @@ export function GiftRegistry({ emptyText, externalListUrl }: { emptyText: string
             )}
 
             {loading && gifts.length === 0 ? (
-              <p className="font-hand py-8 text-center text-2xl text-brick/75">carregando a listinha...</p>
+              <p className="font-hand py-6 text-center text-2xl text-ink/55">carregando sugestões...</p>
             ) : !hasAnyOption ? (
-              <p className="font-hand py-6 text-center text-2xl text-brick/80">{emptyText}</p>
+              <p className="rounded-xl border border-dashed border-ink/15 bg-[#fbf5ec] px-4 py-5 text-center text-sm text-ink-soft">
+                {emptyText}
+              </p>
             ) : (
-              <div className="space-y-6">
-                {/* Card de Pix Simbólico Livre */}
+              <div className="space-y-3">
+                {/* Lista compacta e discreta de sugestões (miniaturas pequenas, sem vitrine comercial) */}
+                {gifts.map((g) => {
+                  const soldOut = g.kind === 'product' && g.availableSlots <= 0;
+                  const isOpen = activeId === g.id && !soldOut;
+                  const unitCents = g.priceCents;
+
+                  return (
+                    <article
+                      key={g.id}
+                      className={`rounded-xl border transition-colors ${
+                        soldOut
+                          ? 'border-ink/10 bg-[#f5eadc]/60 opacity-65'
+                          : 'border-ink/12 bg-[#fbf5ec]'
+                      }`}
+                    >
+                      <div className="flex items-center gap-3.5 p-3.5 sm:p-4">
+                        {/* Miniatura discreta (56x56px) */}
+                        <div className="h-14 w-14 shrink-0 overflow-hidden rounded-lg border border-ink/10 bg-[#f3e6d4]">
+                          {g.imageUrl ? (
+                            // eslint-disable-next-line @next/next/no-img-element
+                            <img
+                              src={g.imageUrl}
+                              alt={g.title}
+                              loading="lazy"
+                              className="h-full w-full object-cover"
+                            />
+                          ) : (
+                            <span className="grid h-full w-full place-items-center text-xl">
+                              {g.emoji || (g.kind === 'quota' ? '✨' : '🎁')}
+                            </span>
+                          )}
+                        </div>
+
+                        <div className="min-w-0 flex-1">
+                          <h3 className="font-serif text-xl leading-snug text-ink">{g.title}</h3>
+                          {g.description && (
+                            <p className="mt-0.5 text-xs leading-relaxed text-ink-soft">{g.description}</p>
+                          )}
+                          {unitCents > 0 && !soldOut && (
+                            <p className="mt-1 text-xs font-medium text-ink/65">
+                              {g.kind === 'quota'
+                                ? `Sugestão via Pix · ${formatCents(unitCents)}`
+                                : `Valor aprox. ${formatCents(unitCents)}`}
+                            </p>
+                          )}
+                          {soldOut && (
+                            <p className="mt-1 text-xs font-medium text-wine">Já escolhido ♥</p>
+                          )}
+                        </div>
+
+                        {!soldOut && (
+                          <button
+                            type="button"
+                            onClick={() => openClaimDrawer(g.id)}
+                            className="shrink-0 rounded-full border border-ink/20 bg-cream px-3.5 py-2 text-xs font-semibold text-ink transition-colors hover:border-brick hover:text-brick"
+                          >
+                            {isOpen ? 'Fechar' : 'Ver opção'}
+                          </button>
+                        )}
+                      </div>
+
+                      {isOpen && (
+                        <div className="anim-fade space-y-3.5 border-t border-dashed border-ink/12 bg-cream/55 p-4">
+                          {!guestDisplayName && (
+                            <div>
+                              <label className="block text-xs font-semibold text-ink">Seu nome</label>
+                              <input
+                                value={manualName}
+                                onChange={(e) => setManualName(e.target.value)}
+                                placeholder="Nome e sobrenome"
+                                className="field mt-1 py-2 text-sm"
+                              />
+                            </div>
+                          )}
+
+                          {g.kind === 'quota' ? (
+                            <>
+                              <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-[#fdf8f1] px-3.5 py-2.5 text-xs">
+                                <span className="text-ink/75">
+                                  Quantidade: <strong className="text-ink">{qty}</strong> ({formatCents(unitCents * qty)})
+                                </span>
+                                <div className="flex items-center gap-1.5">
+                                  <button
+                                    type="button"
+                                    onClick={() => setQty((q) => Math.max(1, q - 1))}
+                                    disabled={qty <= 1}
+                                    className="grid h-7 w-7 place-items-center rounded-full border border-ink/20 text-sm disabled:opacity-30"
+                                  >
+                                    −
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setQty((q) => Math.min(20, q + 1))}
+                                    className="grid h-7 w-7 place-items-center rounded-full border border-ink/20 text-sm"
+                                  >
+                                    +
+                                  </button>
+                                </div>
+                              </div>
+
+                              {pix?.key && (
+                                <PixCopyBox
+                                  pix={pix}
+                                  amountReais={(unitCents * qty) / 100}
+                                  txid={`PRESENTE${g.id}`}
+                                  copiedLabel={copiedLabel}
+                                  onCopy={copyText}
+                                />
+                              )}
+
+                              <div>
+                                <label className="block text-xs font-semibold text-ink">
+                                  Mensagem para os noivos (opcional)
+                                </label>
+                                <input
+                                  value={note}
+                                  onChange={(e) => setNote(e.target.value)}
+                                  maxLength={250}
+                                  placeholder="Deixe um recadinho se quiser..."
+                                  className="field mt-1 py-2 text-sm"
+                                />
+                              </div>
+
+                              <button
+                                type="button"
+                                disabled={submitting}
+                                onClick={() => submitClaim(g)}
+                                className="btn-primary min-h-10 w-full text-xs sm:text-sm"
+                              >
+                                {submitting ? 'Enviando...' : 'Avisar os noivos'}
+                              </button>
+                            </>
+                          ) : (
+                            <>
+                              <p className="text-xs leading-relaxed text-ink-soft">
+                                Caso escolha presentear com este item, você pode marcá-lo abaixo apenas para evitarmos itens repetidos.
+                              </p>
+
+                              {g.productUrl && (
+                                <a
+                                  href={g.productUrl}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="btn-ghost min-h-10 w-full text-xs sm:text-sm"
+                                >
+                                  Ver referência na loja ↗
+                                </a>
+                              )}
+
+                              <div>
+                                <label className="block text-xs font-semibold text-ink">
+                                  Mensagem para os noivos (opcional)
+                                </label>
+                                <input
+                                  value={note}
+                                  onChange={(e) => setNote(e.target.value)}
+                                  maxLength={250}
+                                  placeholder="Deixe um recadinho se quiser..."
+                                  className="field mt-1 py-2 text-sm"
+                                />
+                              </div>
+
+                              <button
+                                type="button"
+                                disabled={submitting}
+                                onClick={() => submitClaim(g)}
+                                className="btn-primary min-h-10 w-full text-xs sm:text-sm"
+                              >
+                                {submitting ? 'Salvando...' : 'Marcar como escolhido'}
+                              </button>
+                            </>
+                          )}
+                        </div>
+                      )}
+                    </article>
+                  );
+                })}
+
+                {/* Opção discreta de chave Pix livre */}
                 {pix?.key && (
-                  <div className="rounded-2xl border border-dashed border-brick/35 bg-[#fbf5ec] p-5 shadow-xs">
-                    <div className="flex flex-wrap items-center justify-between gap-4">
-                      <div className="max-w-xl">
-                        <span className="inline-block rounded-full bg-brick/10 px-2.5 py-0.5 text-xs font-bold text-brick">
-                          valor livre • simbólico
-                        </span>
-                        <h3 className="mt-1.5 font-serif text-2xl text-ink">
-                          ☕ Pix simbólico (qualquer valor!)
-                        </h3>
-                        <p className="mt-1 text-sm leading-relaxed text-ink-soft">
-                          Quer mandar um café pros noivos, um sorvete ou qualquer valor simbólico sem escolher item? Fique totalmente à vontade!
-                        </p>
+                  <div className="rounded-xl border border-dashed border-ink/15 bg-[#fbf5ec]/80 p-4">
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div>
+                        <p className="font-serif text-lg text-ink">Prefere usar nossa chave Pix livremente?</p>
+                        <p className="text-xs text-ink-soft">Qualquer lembrança simbólica é recebida com muito carinho.</p>
                       </div>
                       <button
                         type="button"
                         onClick={() => openClaimDrawer('symbolic')}
-                        className="btn-ghost min-h-10 shrink-0 px-5 text-sm"
+                        className="rounded-full border border-ink/20 bg-cream px-3.5 py-1.5 text-xs font-semibold text-ink transition-colors hover:border-brick hover:text-brick"
                       >
-                        {activeId === 'symbolic' ? 'Fechar' : 'Fazer um Pix'}
+                        {activeId === 'symbolic' ? 'Fechar' : 'Ver chave Pix'}
                       </button>
                     </div>
 
                     {activeId === 'symbolic' && (
-                      <div className="anim-fade mt-5 space-y-3.5 border-t border-dashed border-ink/15 pt-4">
-                        {!guestDisplayName && (
-                          <div>
-                            <label className="block text-xs font-semibold text-ink">Seu nome</label>
-                            <input
-                              value={manualName}
-                              onChange={(e) => setManualName(e.target.value)}
-                              placeholder="Para sabermos de quem veio o carinho"
-                              className="field mt-1 py-2.5 text-sm"
-                            />
-                          </div>
-                        )}
-
-                        <div className="grid gap-3 sm:grid-cols-2">
-                          <div>
-                            <label className="block text-xs font-semibold text-ink">
-                              Valor simbólico opcional (R$)
-                            </label>
-                            <input
-                              type="number"
-                              min="1"
-                              step="any"
-                              value={symbolicValue}
-                              onChange={(e) => setSymbolicValue(e.target.value)}
-                              placeholder="Ex.: 25 (ou deixe em branco)"
-                              className="field mt-1 py-2.5 text-sm"
-                            />
-                          </div>
-                          <div>
-                            <label className="block text-xs font-semibold text-ink">
-                              Recadinho pros noivos (opcional)
-                            </label>
-                            <input
-                              value={note}
-                              onChange={(e) => setNote(e.target.value)}
-                              maxLength={250}
-                              placeholder="Ex.: Um café por minha conta! ☕"
-                              className="field mt-1 py-2.5 text-sm"
-                            />
-                          </div>
-                        </div>
-
+                      <div className="anim-fade mt-4 space-y-3 border-t border-dashed border-ink/12 pt-3.5">
                         <PixCopyBox
                           pix={pix}
                           amountReais={
@@ -326,283 +459,65 @@ export function GiftRegistry({ emptyText, externalListUrl }: { emptyText: string
                               ? Number(symbolicValue.replace(',', '.'))
                               : undefined
                           }
-                          txid="MIMONOIVOS"
+                          txid="CARINHONOIVOS"
                           copiedLabel={copiedLabel}
                           onCopy={copyText}
                         />
 
+                        {!guestDisplayName && (
+                          <input
+                            value={manualName}
+                            onChange={(e) => setManualName(e.target.value)}
+                            placeholder="Seu nome (para agradecermos)"
+                            className="field py-2 text-sm"
+                          />
+                        )}
+                        <input
+                          value={note}
+                          onChange={(e) => setNote(e.target.value)}
+                          maxLength={250}
+                          placeholder="Deixar um recadinho pros noivos (opcional)"
+                          className="field py-2 text-sm"
+                        />
                         <button
                           type="button"
                           disabled={submitting}
                           onClick={() => submitClaim(null)}
-                          className="btn-primary mt-2 min-h-11 w-full text-sm"
+                          className="btn-ghost min-h-10 w-full text-xs"
                         >
-                          {submitting ? 'Enviando...' : 'Já fiz o Pix / Enviar recadinho pros noivos ♥'}
+                          {submitting ? 'Enviando...' : 'Enviar recadinho aos noivos'}
                         </button>
                       </div>
                     )}
                   </div>
                 )}
 
-                {/* Vitrine em Cards com Foto (Cotas bem-humoradas e Produtos com Link) */}
-                {gifts.length > 0 && (
-                  <div className="grid gap-5 sm:grid-cols-2">
-                    {gifts.map((g) => {
-                      // Produtos físicos travam quando escolhidos; cotas ficam sempre abertas sem mostrar preenchimento!
-                      const soldOut = g.kind === 'product' && g.availableSlots <= 0;
-                      const isOpen = activeId === g.id && !soldOut;
-                      const unitCents = g.priceCents;
-
-                      return (
-                        <article
-                          key={g.id}
-                          className={`flex flex-col overflow-hidden rounded-2xl border transition-all ${
-                            isOpen ? 'sm:col-span-2' : ''
-                          } ${
-                            soldOut
-                              ? 'border-ink/10 bg-[#f5eadc]/70 opacity-75'
-                              : 'border-ink/15 bg-[#fdf8f1] shadow-xs hover:border-brick/40'
-                          }`}
-                        >
-                          <div className={isOpen ? 'grid sm:grid-cols-[16rem_1fr]' : 'flex flex-1 flex-col'}>
-                            {/* Foto do produto ou da cota */}
-                            <div className="relative aspect-[4/3] w-full overflow-hidden border-b border-ink/8 bg-[#f7ece0] sm:border-b-0">
-                              {g.imageUrl ? (
-                                // eslint-disable-next-line @next/next/no-img-element
-                                <img
-                                  src={g.imageUrl}
-                                  alt={g.title}
-                                  loading="lazy"
-                                  className="h-full w-full object-cover transition-transform duration-500 hover:scale-[1.03]"
-                                />
-                              ) : (
-                                <div className="flex h-full w-full flex-col items-center justify-center gap-1 bg-[radial-gradient(rgb(52_37_31/0.06)_1px,transparent_1px)] [background-size:10px_10px] text-wine/70">
-                                  <span className="text-5xl">{g.emoji || (g.kind === 'quota' ? '✨' : '🎁')}</span>
-                                </div>
-                              )}
-
-                              {/* Etiqueta no canto da foto */}
-                              <span className="absolute top-3 left-3 rounded-full bg-cream/92 px-3 py-1 text-[0.7rem] font-bold tracking-wide text-ink/80 shadow-xs backdrop-blur-xs">
-                                {g.kind === 'quota' ? '✨ Cota via Pix' : '🎁 Sugestão de presente'}
-                              </span>
-
-                              {soldOut && (
-                                <div className="absolute inset-0 grid place-items-center bg-ink/35 backdrop-blur-[1px]">
-                                  <span className="rotate-[-4deg] rounded-full bg-cream px-4 py-1.5 font-hand text-2xl text-brick shadow-md">
-                                    Já escolhido com carinho ♥
-                                  </span>
-                                </div>
-                              )}
-                            </div>
-
-                            {/* Conteúdo do Card */}
-                            <div className="flex flex-1 flex-col justify-between p-5">
-                              <div>
-                                <h3 className="font-serif text-2xl leading-snug text-ink">{g.title}</h3>
-                                {g.description && (
-                                  <p className="mt-1.5 text-sm leading-relaxed text-ink-soft">{g.description}</p>
-                                )}
-                              </div>
-
-                              <div className="mt-5 flex items-end justify-between gap-3 border-t border-dashed border-ink/12 pt-4">
-                                <div>
-                                  {unitCents > 0 ? (
-                                    <>
-                                      <span className="block text-[0.7rem] font-semibold tracking-wider text-ink/50 uppercase">
-                                        {g.kind === 'quota' ? 'Valor da cota' : 'Valor aproximado'}
-                                      </span>
-                                      <span className="font-serif text-2xl text-ink tabular-nums">
-                                        {formatCents(unitCents)}
-                                      </span>
-                                    </>
-                                  ) : (
-                                    <span className="text-xs text-ink/55">Presente sugerido</span>
-                                  )}
-                                </div>
-
-                                {!soldOut && (
-                                  <button
-                                    type="button"
-                                    onClick={() => openClaimDrawer(g.id)}
-                                    className="btn-primary min-h-10 px-5 text-sm"
-                                  >
-                                    {isOpen ? 'Fechar' : g.kind === 'quota' ? 'Presentear cota' : 'Presentear'}
-                                  </button>
-                                )}
-                              </div>
-                            </div>
-                          </div>
-
-                          {/* Área expandida para confirmar cota ou reservar link */}
-                          {isOpen && (
-                            <div className="anim-fade space-y-4 border-t border-dashed border-ink/15 bg-cream/55 p-5">
-                              {guestDisplayName ? (
-                                <p className="text-xs text-ink/60">
-                                  Confirmando como <strong className="text-ink">{guestDisplayName}</strong> ✓
-                                </p>
-                              ) : (
-                                <div>
-                                  <label className="block text-xs font-semibold text-ink">Seu nome</label>
-                                  <input
-                                    value={manualName}
-                                    onChange={(e) => setManualName(e.target.value)}
-                                    placeholder="Para sabermos de quem veio o presente"
-                                    className="field mt-1 py-2.5 text-sm"
-                                  />
-                                </div>
-                              )}
-
-                              {g.kind === 'quota' ? (
-                                <>
-                                  <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-[#fdf8f1] px-4 py-3">
-                                    <div>
-                                      <p className="text-sm font-semibold text-ink">Quantas cotas você quer dar?</p>
-                                      <p className="text-xs text-ink/60">
-                                        Cada cota: {formatCents(unitCents)} · Total:{' '}
-                                        <strong className="text-ink">{formatCents(unitCents * qty)}</strong>
-                                      </p>
-                                    </div>
-                                    <div className="flex items-center gap-2">
-                                      <button
-                                        type="button"
-                                        onClick={() => setQty((q) => Math.max(1, q - 1))}
-                                        disabled={qty <= 1}
-                                        className="grid h-9 w-9 place-items-center rounded-full border border-ink/20 text-lg disabled:opacity-30"
-                                      >
-                                        −
-                                      </button>
-                                      <span className="w-7 text-center font-serif text-2xl tabular-nums">{qty}</span>
-                                      <button
-                                        type="button"
-                                        onClick={() => setQty((q) => Math.min(20, q + 1))}
-                                        className="grid h-9 w-9 place-items-center rounded-full border border-ink/20 text-lg"
-                                      >
-                                        +
-                                      </button>
-                                    </div>
-                                  </div>
-
-                                  {pix?.key ? (
-                                    <PixCopyBox
-                                      pix={pix}
-                                      amountReais={(unitCents * qty) / 100}
-                                      txid={`PRESENTE${g.id}`}
-                                      copiedLabel={copiedLabel}
-                                      onCopy={copyText}
-                                    />
-                                  ) : (
-                                    <p className="rounded-xl bg-paper/70 px-4 py-3 text-xs text-ink/70">
-                                      A chave Pix será adicionada em breve pelos noivos, mas você já pode confirmar sua mensagem abaixo!
-                                    </p>
-                                  )}
-
-                                  <div>
-                                    <label className="block text-xs font-semibold text-ink">
-                                      Quer deixar um recadinho bem-humorado junto? (opcional)
-                                    </label>
-                                    <input
-                                      value={note}
-                                      onChange={(e) => setNote(e.target.value)}
-                                      maxLength={250}
-                                      placeholder="Escreva uma mensagem pros noivos..."
-                                      className="field mt-1 py-2.5 text-sm"
-                                    />
-                                  </div>
-
-                                  <button
-                                    type="button"
-                                    disabled={submitting}
-                                    onClick={() => submitClaim(g)}
-                                    className="btn-primary min-h-11 w-full text-sm"
-                                  >
-                                    {submitting
-                                      ? 'Confirmando...'
-                                      : `Já fiz o Pix / Confirmar ${qty} cota${qty > 1 ? 's' : ''} (${formatCents(unitCents * qty)})`}
-                                  </button>
-                                </>
-                              ) : (
-                                <>
-                                  <p className="text-sm leading-relaxed text-ink-soft">
-                                    Você pode comprar o presente pelo link sugerido abaixo (ou onde preferir!) e clicar em <strong className="text-ink">Vou dar este presente</strong> para marcarmos como escolhido — assim ninguém compra a mesma coisa.
-                                  </p>
-
-                                  {g.productUrl && (
-                                    <a
-                                      href={g.productUrl}
-                                      target="_blank"
-                                      rel="noopener noreferrer"
-                                      className="btn-ghost min-h-11 w-full text-sm"
-                                    >
-                                      Abrir produto na loja ↗
-                                    </a>
-                                  )}
-
-                                  <div>
-                                    <label className="block text-xs font-semibold text-ink">
-                                      Recadinho pros noivos (opcional)
-                                    </label>
-                                    <input
-                                      value={note}
-                                      onChange={(e) => setNote(e.target.value)}
-                                      maxLength={250}
-                                      placeholder="Escreva uma mensagem pros noivos..."
-                                      className="field mt-1 py-2.5 text-sm"
-                                    />
-                                  </div>
-
-                                  <button
-                                    type="button"
-                                    disabled={submitting}
-                                    onClick={() => submitClaim(g)}
-                                    className="btn-primary min-h-11 w-full text-sm"
-                                  >
-                                    {submitting ? 'Reservando...' : 'Vou dar este presente! (marcar como escolhido)'}
-                                  </button>
-                                </>
-                              )}
-                            </div>
-                          )}
-                        </article>
-                      );
-                    })}
-                  </div>
-                )}
-
                 {externalListUrl && (
-                  <div className="pt-3 text-center">
+                  <div className="pt-2 text-center">
                     <a
                       href={externalListUrl}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="text-sm font-semibold text-brick underline decoration-wavy underline-offset-4"
+                      className="text-xs font-semibold text-brick underline decoration-wavy underline-offset-4"
                     >
-                      Ver lista externa complementar ↗
+                      Ver lista externa ↗
                     </a>
                   </div>
                 )}
 
-                {/* Reservas do próprio convidado */}
                 {myClaims.length > 0 && (
-                  <div className="mt-6 rounded-2xl border border-dashed border-ink/20 bg-cream/60 p-4">
-                    <p className="text-xs font-bold tracking-wider text-ink/55 uppercase">
-                      Presentes que você já confirmou
-                    </p>
-                    <ul className="mt-2 divide-y divide-ink/10 text-sm">
+                  <div className="mt-4 rounded-xl border border-dashed border-ink/15 bg-cream/50 p-3.5 text-xs">
+                    <p className="font-semibold text-ink/60">Registrado por você neste aparelho:</p>
+                    <ul className="mt-1.5 space-y-1">
                       {myClaims.map((c) => (
-                        <li key={c.claimToken} className="flex flex-wrap items-center justify-between gap-2 py-2">
-                          <span>
-                            <strong className="font-semibold text-ink">{c.giftTitle}</strong>
-                            {c.quantity > 1 && <span className="text-ink/65"> ({c.quantity} cotas)</span>}
-                            {c.amountCents > 0 && (
-                              <span className="text-ink/60"> · {formatCents(c.amountCents)}</span>
-                            )}
-                          </span>
+                        <li key={c.claimToken} className="flex items-center justify-between gap-2">
+                          <span className="text-ink/80">{c.giftTitle}</span>
                           <button
                             type="button"
                             onClick={() => undoClaim(c.claimToken)}
-                            className="text-xs text-ink/45 underline hover:text-brick"
+                            className="text-ink/45 underline hover:text-brick"
                           >
-                            desfazer
+                            desmarcar
                           </button>
                         </li>
                       ))}
@@ -643,31 +558,27 @@ function PixCopyBox({
   const tagKey = `key-${txid}`;
 
   return (
-    <div className="mt-3 rounded-xl border border-ink/12 bg-[#fdf8f1] p-3.5 text-sm">
+    <div className="rounded-lg border border-ink/12 bg-[#fdf8f1] p-3 text-xs">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div>
-          <p className="text-xs text-ink/55">Chave Pix ({pix.receiverName})</p>
-          <p className="font-mono text-sm font-semibold break-all text-ink">{pix.key}</p>
+        <div className="min-w-0">
+          <p className="text-ink/55">Chave Pix ({pix.receiverName})</p>
+          <p className="font-mono font-semibold break-all text-ink">{pix.key}</p>
         </div>
-        <div className="flex flex-wrap gap-2">
+        <div className="flex flex-wrap gap-1.5">
           <button
             type="button"
             onClick={() => onCopy(pix.key, tagKey)}
-            className="rounded-full border border-ink/20 px-3 py-1.5 text-xs font-semibold text-ink transition-colors hover:border-brick hover:text-brick"
+            className="rounded-full border border-ink/20 px-3 py-1 font-semibold text-ink hover:border-brick hover:text-brick"
           >
-            {copiedLabel === tagKey ? 'Chave copiada! ✓' : 'Copiar chave'}
+            {copiedLabel === tagKey ? 'Copiada ✓' : 'Copiar chave'}
           </button>
           {brcode && (
             <button
               type="button"
               onClick={() => onCopy(brcode, tagCode)}
-              className="rounded-full bg-brick px-3.5 py-1.5 text-xs font-semibold text-cream transition-colors hover:bg-wine"
+              className="rounded-full bg-brick px-3 py-1 font-semibold text-cream hover:bg-wine"
             >
-              {copiedLabel === tagCode
-                ? 'Pix Copia e Cola copiado! ✓'
-                : amountReais
-                  ? `Copiar Pix (${formatBRL(amountReais)})`
-                  : 'Copiar Pix Copia e Cola'}
+              {copiedLabel === tagCode ? 'Copiado ✓' : 'Pix Copia e Cola'}
             </button>
           )}
         </div>

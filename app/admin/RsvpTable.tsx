@@ -137,14 +137,18 @@ export function RsvpTable({ rsvps }: { rsvps: Rsvp[] }) {
                         </span>
                       )}
                     </p>
-                    <a
-                      href={`https://wa.me/${r.whatsapp}`}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="text-sm text-ink/60 hover:text-brick"
-                    >
-                      {formatPhone(r.whatsapp)}
-                    </a>
+                    {r.whatsapp ? (
+                      <a
+                        href={`https://wa.me/${r.whatsapp}`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="text-sm text-ink/60 hover:text-brick"
+                      >
+                        {formatPhone(r.whatsapp)}
+                      </a>
+                    ) : (
+                      <span className="text-xs text-ink/40">confirmado pelo site</span>
+                    )}
                     {r.attending && r.companionNames.length > 0 && (
                       <p className="mt-1.5 text-sm text-ink/75">
                         <span className="text-ink/45">Incluídos: </span>

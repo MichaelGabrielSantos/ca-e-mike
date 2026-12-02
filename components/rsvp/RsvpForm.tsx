@@ -1,16 +1,27 @@
-'use client';
+"use client";
 
-import { useEffect, useId, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import {
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type FormEvent,
+  type ReactNode,
+} from "react";
 import {
   PRICING,
   formatBRL,
-  maskWhatsapp,
   summarizeGroup,
   validateRsvp,
   type RsvpPayload,
   type ValidationErrors,
-} from '@/lib/rsvp';
-import { RSVP_TOKEN_KEY, safeLocal, useGuest } from '@/components/guest/GuestContext';
+} from "@/lib/rsvp";
+import {
+  RSVP_TOKEN_KEY,
+  safeLocal,
+  useGuest,
+} from "@/components/guest/GuestContext";
 
 interface Copy {
   successYes: string;
@@ -18,23 +29,30 @@ interface Copy {
   closedText: string;
 }
 
-type Phase = 'loading' | 'form' | 'submitting' | 'done';
+type Phase = "loading" | "form" | "submitting" | "done";
 
 export function RsvpForm({ copy }: { copy: Copy }) {
-  const { ready, rsvpOpen, maxCompanions, invite, saveEditToken, setGuestRsvpName } = useGuest();
+  const {
+    ready,
+    rsvpOpen,
+    maxCompanions,
+    invite,
+    saveEditToken,
+    setGuestRsvpName,
+  } = useGuest();
 
-  const [phase, setPhase] = useState<Phase>('loading');
+  const [phase, setPhase] = useState<Phase>("loading");
   const [isUpdate, setIsUpdate] = useState(false);
   const [hasPrevious, setHasPrevious] = useState(false);
 
-  const [fullName, setFullName] = useState('');
-  const [whatsapp, setWhatsapp] = useState('');
+  const [fullName, setFullName] = useState("");
+  const [whatsapp, setWhatsapp] = useState("");
   const [attending, setAttending] = useState<boolean | null>(null);
   const [extraAdults, setExtraAdults] = useState(0);
   const [children, setChildren] = useState(0);
   const [names, setNames] = useState<string[]>([]);
-  const [message, setMessage] = useState('');
-  const [consent, setConsent] = useState(false);
+  const [message, setMessage] = useState("");
+  const [showNotesField, setShowNotesField] = useState(false);
 
   const [errors, setErrors] = useState<ValidationErrors>({});
   const [serverError, setServerError] = useState<string | null>(null);
@@ -49,43 +67,56 @@ export function RsvpForm({ copy }: { copy: Copy }) {
   const topRef = useRef<HTMLDivElement>(null);
   const uid = useId();
 
-  /* Pré-preenche o nome a partir do convite individual caso seja nome completo e o campo esteja vazio */
+  /* Pré-preenche o nome a partir do convite individual quando aplicável */
   useEffect(() => {
     if (invite && !fullName && !hasPrevious) {
       const clean = invite.label.trim();
-      if (clean.includes(' ') && !/\b(fam[ií]lia|casal|\be\b|&)\b/i.test(clean)) {
+      if (
+        clean.includes(" ") &&
+        !/\b(fam[ií]lia|casal|\be\b|&)\b/i.test(clean)
+      ) {
         setFullName(clean);
       }
     }
   }, [invite, fullName, hasPrevious]);
 
-  /* Carrega confirmação anterior (por token salvo ou pelo convite individual) */
+  /* Carrega confirmação anterior (por token salvo ou pelo código do convite) */
   useEffect(() => {
     if (!ready) return;
     let cancelled = false;
     const token = safeLocal.get(RSVP_TOKEN_KEY);
-    const code = invite?.code ?? '';
+    const code = invite?.code ?? "";
 
     (async () => {
       if (token || code) {
         try {
-          const r = await fetch(`/api/rsvp/mine${code ? `?convite=${encodeURIComponent(code)}` : ''}`, {
-            headers: token ? { 'x-edit-token': token } : undefined,
-          });
+          const r = await fetch(
+            `/api/rsvp/mine${code ? `?convite=${encodeURIComponent(code)}` : ""}`,
+            {
+              headers: token ? { "x-edit-token": token } : undefined,
+            },
+          );
           if (r.ok && !cancelled) {
             const { rsvp } = await r.json();
             setFullName(rsvp.fullName);
             setGuestRsvpName(rsvp.fullName);
-            setWhatsapp(maskWhatsapp(rsvp.whatsapp));
+            setWhatsapp(rsvp.whatsapp ?? "");
             setAttending(rsvp.attending);
             setExtraAdults(rsvp.extraAdults);
             setChildren(rsvp.children);
             setNames(rsvp.companionNames);
-            setMessage(rsvp.message ?? '');
-            setConsent(true);
+            setMessage(rsvp.message ?? "");
+            if (rsvp.message) setShowNotesField(true);
             setHasPrevious(true);
-            setResult({ attending: rsvp.attending, ...summarizeGroup(rsvp.attending, rsvp.extraAdults, rsvp.children) });
-            setPhase('done');
+            setResult({
+              attending: rsvp.attending,
+              ...summarizeGroup(
+                rsvp.attending,
+                rsvp.extraAdults,
+                rsvp.children,
+              ),
+            });
+            setPhase("done");
             setIsUpdate(true);
             return;
           }
@@ -96,7 +127,7 @@ export function RsvpForm({ copy }: { copy: Copy }) {
           /* ignora */
         }
       }
-      if (!cancelled) setPhase('form');
+      if (!cancelled) setPhase("form");
     })();
 
     return () => {
@@ -106,9 +137,11 @@ export function RsvpForm({ copy }: { copy: Copy }) {
 
   const max = maxCompanions;
   const companionsCount = extraAdults + children;
-  const summary = useMemo(() => summarizeGroup(attending === true, extraAdults, children), [attending, extraAdults, children]);
+  const summary = useMemo(
+    () => summarizeGroup(attending === true, extraAdults, children),
+    [attending, extraAdults, children],
+  );
 
-  // Ajusta caso o limite mude ao aplicar um código de convite
   useEffect(() => {
     if (extraAdults + children > max) {
       const nextExtra = Math.min(extraAdults, max);
@@ -118,11 +151,10 @@ export function RsvpForm({ copy }: { copy: Copy }) {
     }
   }, [max, extraAdults, children]);
 
-  // Mantém a lista de nomes do tamanho certo
   useEffect(() => {
     setNames((prev) => {
       const next = prev.slice(0, companionsCount);
-      while (next.length < companionsCount) next.push('');
+      while (next.length < companionsCount) next.push("");
       return next;
     });
   }, [companionsCount]);
@@ -130,15 +162,15 @@ export function RsvpForm({ copy }: { copy: Copy }) {
   function buildPayload(): RsvpPayload {
     return {
       fullName,
-      whatsapp,
+      whatsapp: whatsapp || undefined,
       attending: attending === true,
       extraAdults: attending ? extraAdults : 0,
       children: attending ? children : 0,
       companionNames: attending ? names : [],
-      message: message.trim() || undefined,
+      message: attending && message.trim() ? message.trim() : undefined,
       inviteCode: invite?.code,
       editToken: safeLocal.get(RSVP_TOKEN_KEY) ?? undefined,
-      consent,
+      consent: true,
     };
   }
 
@@ -146,7 +178,7 @@ export function RsvpForm({ copy }: { copy: Copy }) {
     e.preventDefault();
     setServerError(null);
     if (attending === null) {
-      setServerError('Conta pra gente se você vem ou não 🙂');
+      setServerError("Selecione uma das duas opções acima para confirmar.");
       return;
     }
     const payload = buildPayload();
@@ -157,18 +189,21 @@ export function RsvpForm({ copy }: { copy: Copy }) {
       return;
     }
 
-    setPhase('submitting');
+    setPhase("submitting");
     try {
-      const res = await fetch('/api/rsvp', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
+      const res = await fetch("/api/rsvp", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
         body: JSON.stringify(payload),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
         setErrors(data.fields ?? {});
-        setServerError(data.error ?? 'Não deu certo. Tenta de novo?');
-        setPhase('form');
+        setServerError(
+          data.error ??
+            "Não foi possível registrar agora. Tente novamente em instantes.",
+        );
+        setPhase("form");
         if (data.fields) focusFirstError();
         return;
       }
@@ -177,11 +212,15 @@ export function RsvpForm({ copy }: { copy: Copy }) {
       setIsUpdate(Boolean(data.updated) || hasPrevious);
       setHasPrevious(true);
       setResult({ attending: data.attending, ...data.summary });
-      setPhase('done');
-      requestAnimationFrame(() => topRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
+      setPhase("done");
+      requestAnimationFrame(() =>
+        topRef.current?.scrollIntoView({ behavior: "smooth", block: "center" }),
+      );
     } catch {
-      setServerError('Parece que a conexão caiu. Confere a internet e tenta de novo?');
-      setPhase('form');
+      setServerError(
+        "Parece que a conexão oscilou. Confira a internet e tente novamente.",
+      );
+      setPhase("form");
     }
   }
 
@@ -193,283 +232,312 @@ export function RsvpForm({ copy }: { copy: Copy }) {
   }
 
   function editAgain() {
-    setPhase('form');
+    setPhase("form");
     setServerError(null);
-    requestAnimationFrame(() => topRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
+    requestAnimationFrame(() =>
+      topRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }),
+    );
   }
 
   /* ------------------------------------------------------------------ */
 
-  if (phase === 'loading' || !ready) {
+  if (phase === "loading" || !ready) {
     return (
-      <div ref={topRef} className="flex min-h-[22rem] items-center justify-center" aria-busy="true" aria-live="polite">
-        <span className="font-hand animate-pulse text-2xl text-brick/70">abrindo o seu convite...</span>
+      <div
+        ref={topRef}
+        className="flex min-h-[16rem] items-center justify-center"
+        aria-busy="true"
+        aria-live="polite"
+      >
+        <span className="font-hand animate-pulse text-2xl text-brick/70">
+          preparando a lista...
+        </span>
       </div>
     );
   }
 
-  if (!rsvpOpen && phase !== 'done') {
+  if (!rsvpOpen && phase !== "done") {
     return (
-      <div ref={topRef} className="py-10 text-center">
+      <div ref={topRef} className="py-8 text-center">
         <p className="font-serif text-2xl text-ink">{copy.closedText}</p>
       </div>
     );
   }
 
-  if (phase === 'done' && result) {
+  if (phase === "done" && result) {
     return (
-      <div ref={topRef} className="scroll-mt-24 text-center" role="status" aria-live="polite">
-        <div className="anim-pop mx-auto mb-4 grid h-20 w-20 place-items-center rounded-full bg-brick/10 text-brick">
+      <div
+        ref={topRef}
+        className="scroll-mt-24 text-center"
+        role="status"
+        aria-live="polite"
+      >
+        <div className="anim-pop mx-auto mb-4 grid h-16 w-16 place-items-center rounded-full bg-brick/10 text-brick">
           {result.attending ? (
-            <svg viewBox="0 0 24 24" className="h-10 w-10" fill="currentColor" aria-hidden="true">
+            <svg
+              viewBox="0 0 24 24"
+              className="h-8 w-8"
+              fill="currentColor"
+              aria-hidden="true"
+            >
               <path d="M12.2 21c-4.6-3-9.9-7.3-9.6-12.3.2-3.3 3.2-5.4 6.1-4.5 1.6.5 2.8 1.8 3.5 3.5.8-1.9 2.2-3.5 4.3-3.9 3.1-.6 5.5 1.9 5 5.2-.5 4.5-5.3 8.3-8.8 11.5-.2.2-.3.4-.5.5Z" />
             </svg>
           ) : (
-            <svg viewBox="0 0 32 32" className="h-10 w-10" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+            <svg
+              viewBox="0 0 32 32"
+              className="h-8 w-8"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+              aria-hidden="true"
+            >
               <path d="M4.5 8.8c7.7-.6 15.3-.6 23 0 .4 4.8.4 9.6 0 14.4-7.7.6-15.3.6-23 0-.4-4.8-.4-9.6 0-14.4Z" />
               <path d="M5 9.5c3.6 3.2 7.2 6 11 8.3 3.8-2.4 7.4-5.1 11-8.3" />
             </svg>
           )}
         </div>
-        {isUpdate && <p className="mb-2 text-sm font-semibold tracking-wide text-ink/55 uppercase">resposta atualizada ✓</p>}
-        {invite && (
-          <p className="mb-1 text-sm font-medium text-wine/80">
-            Convite de <strong>{invite.label}</strong>
+        {isUpdate && (
+          <p className="mb-1.5 text-xs font-bold tracking-wider text-ink/50 uppercase">
+            confirmação atualizada ✓
           </p>
         )}
-        <p className="font-hand mx-auto max-w-md text-[2.1rem] leading-[1.1] text-brick sm:text-[2.5rem]">
+        <p className="font-hand mx-auto max-w-md text-[2rem] leading-[1.12] text-brick sm:text-[2.35rem]">
           {result.attending ? copy.successYes : copy.successNo}
         </p>
 
         {result.attending && (
-          <div className="mx-auto mt-8 max-w-sm text-left">
-            <GroupSummaryCard adults={result.adults} kids={result.children} total={result.estimatedTotal} />
+          <div className="mx-auto mt-6 max-w-sm text-left">
+            <GroupSummaryCard adults={result.adults} kids={result.children} />
           </div>
         )}
 
-        <button type="button" onClick={editAgain} className="btn-ghost mt-8">
-          Alterar minha resposta
+        <button
+          type="button"
+          onClick={editAgain}
+          className="btn-ghost mt-7 text-sm"
+        >
+          Precisa alterar sua resposta?
         </button>
-        <p className="mt-3 text-sm text-ink/55">
-          Mudou alguma coisa? Pode atualizar quando quiser pelo link do seu convite ou deste mesmo aparelho.
-        </p>
       </div>
     );
   }
 
-  const submitting = phase === 'submitting';
+  const submitting = phase === "submitting";
 
   return (
     <div ref={topRef} className="scroll-mt-24">
       {invite && (
-        <div className="mb-6 rounded-2xl border border-dashed border-brick/35 bg-[#fdead5]/70 px-4 py-3.5 text-center">
-          <p className="font-hand text-3xl text-brick">
-            Oi, {invite.label}! <span aria-hidden="true">💌</span>
+        <div className="mb-6 rounded-xl border border-dashed border-brick/35 bg-[#fdead5]/65 px-4 py-3 text-center">
+          <p className="font-hand text-2xl text-brick sm:text-3xl">
+            Convite de {invite.label} <span aria-hidden="true">💌</span>
           </p>
-          <p className="mt-0.5 text-xs text-ink/65">
-            {max > 0 ? `Seu convite inclui até ${max} acompanhante${max > 1 ? 's' : ''}.` : 'Convite individual especial pra você.'}
+          <p className="text-xs text-ink/65">
+            {max > 0
+              ? `Você pode incluir até ${max} acompanhante${max > 1 ? "s" : ""} além de você.`
+              : "Convite individual."}
           </p>
         </div>
       )}
 
       {hasPrevious && (
-        <p className="mb-6 rounded-xl bg-brick/8 px-4 py-3 text-center text-sm text-ink">
-          Você já respondeu antes. Ajuste o que precisar e envie de novo, que a gente atualiza!
+        <p className="mb-5 rounded-xl bg-brick/8 px-4 py-2.5 text-center text-sm text-ink">
+          Altere o que precisar abaixo e clique em atualizar.
         </p>
       )}
 
-      <form onSubmit={onSubmit} noValidate className="space-y-7">
-        {/* Vem ou não vem */}
+      <form onSubmit={onSubmit} noValidate className="space-y-6">
+        <Field id={`${uid}-name`} label="Nome completo" error={errors.fullName}>
+          <input
+            id={`${uid}-name`}
+            className="field"
+            autoComplete="name"
+            autoCapitalize="words"
+            enterKeyHint="next"
+            value={fullName}
+            onChange={(e) => {
+              setFullName(e.target.value);
+              if (errors.fullName)
+                setErrors((prev) => ({ ...prev, fullName: undefined }));
+            }}
+            aria-invalid={Boolean(errors.fullName)}
+            aria-describedby={errors.fullName ? `${uid}-name-err` : undefined}
+            placeholder="Digite seu nome e sobrenome"
+            maxLength={120}
+          />
+        </Field>
+
+        {/* Duas opções claras */}
         <fieldset>
-          <legend className="field-label mb-3 text-center sm:text-left">
-            {invite ? `${invite.label}, podemos contar com você?` : 'Você vem?'}
+          <legend className="field-label mb-2.5">
+            Confirmação de presença
           </legend>
           <div className="grid gap-3 sm:grid-cols-2">
             <ChoiceCard
               name={`${uid}-attending`}
               checked={attending === true}
-              onChange={() => setAttending(true)}
+              onChange={() => {
+                setAttending(true);
+                setServerError(null);
+              }}
               title="Sim, estarei presente!"
-              hint="Pode contar comigo"
               emoji="🥂"
             />
             <ChoiceCard
               name={`${uid}-attending`}
               checked={attending === false}
-              onChange={() => setAttending(false)}
-              title="Infelizmente não poderei ir"
-              hint="Mas vou torcer daqui"
+              onChange={() => {
+                setAttending(false);
+                setServerError(null);
+              }}
+              title="Infelizmente, não poderei ir."
               emoji="💌"
             />
           </div>
         </fieldset>
 
-        {attending !== null && (
-          <div className="anim-fade space-y-6">
-            <Field id={`${uid}-name`} label="Seu nome completo" error={errors.fullName}>
-              <input
-                id={`${uid}-name`}
-                className="field"
-                autoComplete="name"
-                autoCapitalize="words"
-                enterKeyHint="next"
-                value={fullName}
-                onChange={(e) => setFullName(e.target.value)}
-                aria-invalid={Boolean(errors.fullName)}
-                aria-describedby={errors.fullName ? `${uid}-name-err` : undefined}
-                placeholder="Nome e sobrenome"
-                maxLength={120}
-              />
-            </Field>
-
-            <Field id={`${uid}-wpp`} label="WhatsApp" error={errors.whatsapp} hint="Só para falarmos com você sobre a festa.">
-              <input
-                id={`${uid}-wpp`}
-                className="field"
-                type="tel"
-                inputMode="tel"
-                autoComplete="tel-national"
-                enterKeyHint="next"
-                value={whatsapp}
-                onChange={(e) => setWhatsapp(maskWhatsapp(e.target.value))}
-                aria-invalid={Boolean(errors.whatsapp)}
-                aria-describedby={errors.whatsapp ? `${uid}-wpp-err` : `${uid}-wpp-hint`}
-                placeholder="(11) 91234-5678"
-              />
-            </Field>
-
-            {attending && (
-              <div className="space-y-6">
-                {max > 0 ? (
-                  <fieldset className="rounded-2xl border border-dashed border-ink/20 p-4 sm:p-5">
-                    <legend className="px-1 text-sm font-semibold text-ink">
-                      Vai incluir cônjuge ou crianças?
-                    </legend>
-                    <p className="mb-4 text-sm text-ink/65">
-                      Você pode incluir até <strong className="text-ink">{max} pessoa{max > 1 ? 's' : ''}</strong> além de você neste convite.
-                    </p>
-                    <div className="space-y-3">
-                      <Stepper
-                        label="Adultos extras (ex.: cônjuge)"
-                        hint={formatBRL(PRICING.adult) + ' · almoço completo'}
-                        value={extraAdults}
-                        onChange={setExtraAdults}
-                        max={max - children}
-                      />
-                      <Stepper
-                        label="Crianças"
-                        hint={formatBRL(PRICING.child) + ' · almoço completo'}
-                        value={children}
-                        onChange={setChildren}
-                        max={max - extraAdults}
-                      />
-                    </div>
-                    {errors.companions && (
-                      <p className="field-error" role="alert">
-                        {errors.companions}
-                      </p>
-                    )}
-
-                    {companionsCount > 0 && (
-                      <div className="mt-5 space-y-3">
-                        <p className="text-sm font-semibold text-ink">Nome dos acompanhantes</p>
-                        {names.map((n, i) => {
-                          const isKid = i >= extraAdults;
-                          const label = isKid ? `Criança ${i - extraAdults + 1}` : `Adulto ${i + 1}`;
-                          return (
-                            <div key={i}>
-                              <label htmlFor={`${uid}-c${i}`} className="sr-only">
-                                {label}
-                              </label>
-                              <div className="relative">
-                                <span className="pointer-events-none absolute top-1/2 left-4 -translate-y-1/2 text-xs font-bold tracking-wide text-ink/45 uppercase">
-                                  {isKid ? '🧒' : '🙂'}
-                                </span>
-                                <input
-                                  id={`${uid}-c${i}`}
-                                  className="field pl-11"
-                                  autoCapitalize="words"
-                                  value={n}
-                                  placeholder={`${label}: nome completo`}
-                                  maxLength={120}
-                                  aria-invalid={Boolean(errors.companionNames) && n.trim().length < 2}
-                                  onChange={(e) => setNames((prev) => prev.map((p, j) => (j === i ? e.target.value : p)))}
-                                />
-                              </div>
-                            </div>
-                          );
-                        })}
-                        {errors.companionNames && (
-                          <p className="field-error" role="alert">
-                            {errors.companionNames}
-                          </p>
-                        )}
-                      </div>
-                    )}
-                  </fieldset>
-                ) : (
-                  <p className="rounded-2xl border border-dashed border-ink/20 px-4 py-3 text-sm text-ink/70">
-                    Esse convite é individual 💌 Se tiver alguma dúvida, fala com a gente!
+        {/* Campos adicionais apenas para quem vai comparecer */}
+        {attending === true && (
+          <div className="anim-fade space-y-5">
+            {max > 0 && (
+              <fieldset className="rounded-2xl border border-dashed border-ink/20 p-4 sm:p-5">
+                <legend className="px-1 text-sm font-semibold text-ink">
+                  Acompanhantes (se aplicável)
+                </legend>
+                <p className="mb-3.5 text-xs text-ink/65">
+                  Você pode incluir até{" "}
+                  <strong className="text-ink">
+                    {max} pessoa{max > 1 ? "s" : ""}
+                  </strong>{" "}
+                  além de você.
+                </p>
+                <div className="space-y-2.5">
+                  <Stepper
+                    label="Adultos acompanhantes"
+                    hint={`${formatBRL(PRICING.adult)} por pessoa no restaurante`}
+                    value={extraAdults}
+                    onChange={setExtraAdults}
+                    max={max - children}
+                  />
+                  <Stepper
+                    label="Crianças"
+                    hint={`${formatBRL(PRICING.child)} por criança no restaurante`}
+                    value={children}
+                    onChange={setChildren}
+                    max={max - extraAdults}
+                  />
+                </div>
+                {errors.companions && (
+                  <p className="field-error" role="alert">
+                    {errors.companions}
                   </p>
                 )}
 
-                <GroupSummaryCard adults={summary.adults} kids={summary.children} total={summary.estimatedTotal} />
-              </div>
+                {companionsCount > 0 && (
+                  <div className="mt-4 space-y-2.5">
+                    <p className="text-sm font-semibold text-ink">
+                      Nome dos acompanhantes
+                    </p>
+                    {names.map((n, i) => {
+                      const isKid = i >= extraAdults;
+                      const label = isKid
+                        ? `Criança ${i - extraAdults + 1}`
+                        : `Acompanhante ${i + 1}`;
+                      return (
+                        <div key={i}>
+                          <label htmlFor={`${uid}-c${i}`} className="sr-only">
+                            {label}
+                          </label>
+                          <input
+                            id={`${uid}-c${i}`}
+                            className="field py-3 text-sm"
+                            autoCapitalize="words"
+                            value={n}
+                            placeholder={`${label}: nome completo`}
+                            maxLength={120}
+                            aria-invalid={
+                              Boolean(errors.companionNames) &&
+                              n.trim().length < 2
+                            }
+                            onChange={(e) =>
+                              setNames((prev) =>
+                                prev.map((p, j) =>
+                                  j === i ? e.target.value : p,
+                                ),
+                              )
+                            }
+                          />
+                        </div>
+                      );
+                    })}
+                    {errors.companionNames && (
+                      <p className="field-error" role="alert">
+                        {errors.companionNames}
+                      </p>
+                    )}
+                  </div>
+                )}
+              </fieldset>
             )}
 
-            <Field
-              id={`${uid}-msg`}
-              label={attending ? 'Quer deixar um recadinho? (opcional)' : 'Quer deixar um recado pra gente? (opcional)'}
-              error={errors.message}
-            >
-              <textarea
+            <GroupSummaryCard adults={summary.adults} kids={summary.children} />
+
+            {/* Observações importantes recolhidas por padrão para manter o formulário leve */}
+            {!showNotesField ? (
+              <button
+                type="button"
+                onClick={() => setShowNotesField(true)}
+                className="text-xs font-semibold text-ink/65 underline decoration-ink/30 underline-offset-4 hover:text-brick"
+              >
+                + Adicionar observação importante (ex.: restrição alimentar)
+              </button>
+            ) : (
+              <Field
                 id={`${uid}-msg`}
-                className="field min-h-24 resize-y"
-                value={message}
-                maxLength={500}
-                onChange={(e) => setMessage(e.target.value)}
-                placeholder={attending ? 'Restrição alimentar, música que não pode faltar, um oi...' : 'Manda um abraço 🙂'}
-              />
-            </Field>
-
-            <div>
-              <label className="flex cursor-pointer items-start gap-3 text-sm leading-relaxed text-ink/75">
-                <input
-                  type="checkbox"
-                  checked={consent}
-                  onChange={(e) => setConsent(e.target.checked)}
-                  aria-invalid={Boolean(errors.consent)}
-                  className="mt-0.5 h-5 w-5 shrink-0 cursor-pointer accent-brick"
+                label="Observações importantes (opcional)"
+                error={errors.message}
+              >
+                <textarea
+                  id={`${uid}-msg`}
+                  className="field min-h-20 resize-y text-sm"
+                  value={message}
+                  maxLength={500}
+                  onChange={(e) => setMessage(e.target.value)}
+                  placeholder="Alguma restrição alimentar ou observação para a mesa?"
                 />
-                <span>
-                  Tudo bem guardar esses dados <strong className="font-semibold text-ink">só para organizar a festa</strong>. Apenas os noivos têm acesso, e eles serão apagados depois do casamento.
-                </span>
-              </label>
-              {errors.consent && (
-                <p className="field-error" role="alert">
-                  {errors.consent}
-                </p>
-              )}
-            </div>
-
-            {serverError && (
-              <p className="rounded-xl bg-brick/10 px-4 py-3 text-sm font-medium text-wine" role="alert">
-                {serverError}
-              </p>
+              </Field>
             )}
-
-            <button type="submit" className="btn-primary w-full" disabled={submitting}>
-              {submitting ? 'Enviando...' : hasPrevious ? 'Atualizar minha resposta' : attending ? 'Confirmar presença' : 'Enviar resposta'}
-              {!submitting && <span aria-hidden="true">→</span>}
-            </button>
           </div>
         )}
 
-        {attending === null && serverError && (
-          <p className="text-center text-sm font-medium text-brick" role="alert">
+        {serverError && (
+          <p
+            className="rounded-xl bg-brick/10 px-4 py-3 text-sm font-medium text-wine"
+            role="alert"
+          >
             {serverError}
           </p>
         )}
+
+        <button
+          type="submit"
+          className="btn-primary w-full"
+          disabled={submitting}
+        >
+          {submitting
+            ? "Salvando na lista..."
+            : hasPrevious
+              ? "Atualizar confirmação"
+              : attending === false
+                ? "Enviar resposta"
+                : "Confirmar presença na lista"}
+          {!submitting && <span aria-hidden="true">→</span>}
+        </button>
+
+        <p className="text-center text-xs leading-relaxed text-ink/50">
+          Seus dados ficam visíveis apenas para Michael &amp; Camila,
+          exclusivamente para reservar os lugares da mesa.
+        </p>
       </form>
     </div>
   );
@@ -477,35 +545,45 @@ export function RsvpForm({ copy }: { copy: Copy }) {
 
 /* ------------------------------------------------------------------ */
 
-function GroupSummaryCard({ adults, kids, total }: { adults: number; kids: number; total: number }) {
+function GroupSummaryCard({ adults, kids }: { adults: number; kids: number }) {
+  const totalPeople = adults + kids;
   return (
-    <div className="rounded-2xl bg-paper/80 p-5" style={{ backgroundImage: 'inherit' }} aria-live="polite">
-      <p className="font-hand text-2xl leading-none text-brick">resumo do seu grupo</p>
-      <dl className="mt-3 space-y-1.5 text-[0.95rem]">
-        <Row label={`${adults} adulto${adults !== 1 ? 's' : ''}`} value={`${adults} × ${formatBRL(PRICING.adult)}`} />
-        {kids > 0 && <Row label={`${kids} criança${kids !== 1 ? 's' : ''}`} value={`${kids} × ${formatBRL(PRICING.child)}`} />}
-        <div className="!mt-3 flex items-baseline justify-between border-t border-dashed border-ink/20 pt-3">
-          <dt className="font-semibold text-ink">Total estimado do grupo</dt>
-          <dd className="font-serif text-2xl text-ink">{formatBRL(total)}</dd>
-        </div>
-      </dl>
-      <p className="mt-3 text-xs leading-relaxed text-ink/65">
-        Valor do <strong>almoço completo</strong> (inclui entrada, prato principal, sobremesa e bebidas), pago em comanda individual no restaurante no dia. Nada é cobrado aqui pelo site.
+    <div
+      className="rounded-xl border border-dashed border-ink/15 bg-paper/65 px-4 py-3.5 text-sm"
+      aria-live="polite"
+    >
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <span className="font-semibold text-ink">
+          Lugares reservados para o seu grupo:
+        </span>
+        <span className="font-serif text-xl text-brick">
+          {totalPeople} lugar{totalPeople !== 1 ? "es" : ""} ({adults} adulto
+          {adults !== 1 ? "s" : ""}
+          {kids > 0 ? ` e ${kids} criança${kids !== 1 ? "s" : ""}` : ""})
+        </span>
+      </div>
+      <p className="mt-1.5 text-xs leading-relaxed text-ink/65">
+        Lembrete: o Jantar no restaurante funciona com comanda individual (
+        {formatBRL(PRICING.adult)} por adulto e {formatBRL(PRICING.child)} por
+        criança, pagos diretamente ao estabelecimento no dia).
       </p>
     </div>
   );
 }
 
-function Row({ label, value }: { label: string; value: string }) {
-  return (
-    <div className="flex items-baseline justify-between gap-3">
-      <dt className="text-ink/80">{label}</dt>
-      <dd className="text-ink/70 tabular-nums">{value}</dd>
-    </div>
-  );
-}
-
-function Field({ id, label, error, hint, children }: { id: string; label: string; error?: string; hint?: string; children: ReactNode }) {
+function Field({
+  id,
+  label,
+  error,
+  hint,
+  children,
+}: {
+  id: string;
+  label: string;
+  error?: string;
+  hint?: string;
+  children: ReactNode;
+}) {
   return (
     <div>
       <label htmlFor={id} className="field-label">
@@ -530,38 +608,51 @@ function ChoiceCard({
   checked,
   onChange,
   title,
-  hint,
   emoji,
 }: {
   name: string;
   checked: boolean;
   onChange: () => void;
   title: string;
-  hint: string;
   emoji: string;
 }) {
   return (
     <label
-      className={`group relative flex cursor-pointer items-center gap-4 rounded-2xl border-[1.5px] px-4 py-4 transition-all duration-300 ${
+      className={`group relative flex min-h-14 cursor-pointer items-center gap-3.5 rounded-2xl border-[1.5px] px-4 py-3.5 transition-all duration-200 ${
         checked
-          ? 'border-brick bg-brick/[0.06] shadow-[0_6px_18px_-10px_rgb(168_61_48/0.6)]'
-          : 'border-ink/15 bg-[#fdf8f1] hover:border-ink/35'
+          ? "border-brick bg-brick/[0.06] shadow-[0_6px_18px_-10px_rgb(168_61_48/0.55)]"
+          : "border-ink/15 bg-[#fdf8f1] hover:border-ink/35"
       }`}
     >
-      <input type="radio" name={name} checked={checked} onChange={onChange} className="peer sr-only" />
-      <span className={`text-2xl transition-transform duration-300 ${checked ? 'scale-110 -rotate-6' : 'group-hover:-rotate-6'}`} aria-hidden="true">
+      <input
+        type="radio"
+        name={name}
+        checked={checked}
+        onChange={onChange}
+        className="peer sr-only"
+      />
+      <span className="text-xl" aria-hidden="true">
         {emoji}
       </span>
-      <span className="flex-1">
-        <span className="block font-semibold text-ink">{title}</span>
-        <span className="block text-sm text-ink/55">{hint}</span>
+      <span className="flex-1 text-sm font-semibold text-ink sm:text-[0.95rem]">
+        {title}
       </span>
       <span
         aria-hidden="true"
-        className={`grid h-6 w-6 place-items-center rounded-full border-2 transition-colors ${checked ? 'border-brick bg-brick text-cream' : 'border-ink/25'}`}
+        className={`grid h-5 w-5 shrink-0 place-items-center rounded-full border-2 transition-colors ${
+          checked ? "border-brick bg-brick text-cream" : "border-ink/25"
+        }`}
       >
         {checked && (
-          <svg viewBox="0 0 16 16" className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
+          <svg
+            viewBox="0 0 16 16"
+            className="h-3 w-3"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2.5"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          >
             <path d="M3.5 8.5l3 3 6-7" />
           </svg>
         )}
@@ -571,23 +662,46 @@ function ChoiceCard({
   );
 }
 
-function Stepper({ label, hint, value, onChange, max }: { label: string; hint: string; value: number; onChange: (n: number) => void; max: number }) {
+function Stepper({
+  label,
+  hint,
+  value,
+  onChange,
+  max,
+}: {
+  label: string;
+  hint: string;
+  value: number;
+  onChange: (n: number) => void;
+  max: number;
+}) {
   const canDec = value > 0;
   const canInc = value < max;
   return (
-    <div className="flex items-center justify-between gap-3 rounded-xl bg-[#fdf8f1] px-4 py-3">
+    <div className="flex items-center justify-between gap-3 rounded-xl bg-[#fdf8f1] px-3.5 py-2.5">
       <div>
-        <p className="font-semibold text-ink">{label}</p>
+        <p className="text-sm font-semibold text-ink">{label}</p>
         <p className="text-xs text-ink/55">{hint}</p>
       </div>
       <div className="flex items-center gap-1" role="group" aria-label={label}>
-        <StepBtn label={`Remover ${label.toLowerCase()}`} disabled={!canDec} onClick={() => onChange(Math.max(0, value - 1))}>
+        <StepBtn
+          label={`Remover ${label.toLowerCase()}`}
+          disabled={!canDec}
+          onClick={() => onChange(Math.max(0, value - 1))}
+        >
           −
         </StepBtn>
-        <output className="w-8 text-center font-serif text-2xl tabular-nums text-ink" aria-live="polite">
+        <output
+          className="w-7 text-center font-serif text-2xl text-ink tabular-nums"
+          aria-live="polite"
+        >
           {value}
         </output>
-        <StepBtn label={`Adicionar ${label.toLowerCase()}`} disabled={!canInc} onClick={() => onChange(Math.min(max, value + 1))}>
+        <StepBtn
+          label={`Adicionar ${label.toLowerCase()}`}
+          disabled={!canInc}
+          onClick={() => onChange(Math.min(max, value + 1))}
+        >
           +
         </StepBtn>
       </div>
@@ -595,14 +709,24 @@ function Stepper({ label, hint, value, onChange, max }: { label: string; hint: s
   );
 }
 
-function StepBtn({ children, label, disabled, onClick }: { children: ReactNode; label: string; disabled: boolean; onClick: () => void }) {
+function StepBtn({
+  children,
+  label,
+  disabled,
+  onClick,
+}: {
+  children: ReactNode;
+  label: string;
+  disabled: boolean;
+  onClick: () => void;
+}) {
   return (
     <button
       type="button"
       aria-label={label}
       disabled={disabled}
       onClick={onClick}
-      className="grid h-11 w-11 place-items-center rounded-full border-[1.5px] border-ink/20 text-xl leading-none text-ink transition-all hover:border-brick hover:text-brick active:scale-90 disabled:cursor-not-allowed disabled:opacity-30 disabled:hover:border-ink/20 disabled:hover:text-ink"
+      className="grid h-10 w-10 place-items-center rounded-full border-[1.5px] border-ink/20 text-lg leading-none text-ink transition-all hover:border-brick hover:text-brick active:scale-90 disabled:cursor-not-allowed disabled:opacity-30 disabled:hover:border-ink/20 disabled:hover:text-ink"
     >
       {children}
     </button>

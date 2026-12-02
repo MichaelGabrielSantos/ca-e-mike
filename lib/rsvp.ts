@@ -1,6 +1,6 @@
 /**
  * Regras compartilhadas entre o site (cliente) e a API (servidor).
- * ➜ Para mudar os valores da comemoração, edite apenas PRICING.
+ * ➜ Para mudar os valores do Jantar, edite apenas PRICING.
  * Este arquivo não pode importar nada específico de servidor.
  */
 
@@ -16,7 +16,7 @@ export const HARD_MAX_COMPANIONS = 12;
 
 export interface RsvpPayload {
   fullName: string;
-  whatsapp: string;
+  whatsapp?: string;
   attending: boolean;
   /** Acompanhantes adultos (além do próprio convidado) */
   extraAdults: number;
@@ -26,7 +26,7 @@ export interface RsvpPayload {
   inviteCode?: string;
   /** Token de edição de uma confirmação anterior (salvo no aparelho) */
   editToken?: string;
-  consent: boolean;
+  consent?: boolean;
 }
 
 export interface GroupSummary {
@@ -53,14 +53,17 @@ export function formatBRL(value: number): string {
 }
 
 /** Mantém apenas dígitos. Adiciona 55 a números brasileiros sem DDI. */
-export function normalizeWhatsapp(raw: string): string {
+export function normalizeWhatsapp(raw?: string): string {
   const digits = String(raw ?? '').replace(/\D/g, '');
+  if (!digits) return '';
   if (digits.length === 10 || digits.length === 11) return `55${digits}`;
   return digits;
 }
 
-export function isValidWhatsapp(raw: string): boolean {
-  const n = normalizeWhatsapp(raw);
+export function isValidWhatsapp(raw?: string): boolean {
+  const trimmed = String(raw ?? '').trim();
+  if (!trimmed) return true; // Campo opcional no formulário
+  const n = normalizeWhatsapp(trimmed);
   return n.length >= 12 && n.length <= 15;
 }
 
@@ -73,23 +76,20 @@ export function maskWhatsapp(raw: string): string {
   return `(${d.slice(0, 2)}) ${d.slice(2, 7)}-${d.slice(7)}`;
 }
 
-export type ValidationField = 'fullName' | 'whatsapp' | 'companions' | 'companionNames' | 'consent' | 'message';
+export type ValidationField = 'fullName' | 'whatsapp' | 'companions' | 'companionNames' | 'message';
 export type ValidationErrors = Partial<Record<ValidationField, string>>;
 
 export function validateRsvp(p: RsvpPayload, maxCompanions: number): ValidationErrors {
   const errors: ValidationErrors = {};
   const name = String(p.fullName ?? '').trim().replace(/\s+/g, ' ');
   if (name.length < 3 || name.length > 120 || !name.includes(' ')) {
-    errors.fullName = 'Conta pra gente seu nome completo (nome e sobrenome).';
+    errors.fullName = 'Por favor, informe seu nome e sobrenome.';
   }
-  if (!isValidWhatsapp(p.whatsapp)) {
+  if (p.whatsapp && p.whatsapp.trim().length > 0 && !isValidWhatsapp(p.whatsapp)) {
     errors.whatsapp = 'Confere o número? Use DDD + número, ex.: (11) 91234-5678.';
   }
-  if (p.consent !== true) {
-    errors.consent = 'Precisamos do seu ok para guardar esses dados (só para organizar a festa).';
-  }
   if (p.message && String(p.message).length > 500) {
-    errors.message = 'Recadinho de até 500 caracteres, tá?';
+    errors.message = 'Observação de até 500 caracteres.';
   }
   if (p.attending) {
     const extra = Number(p.extraAdults);
@@ -100,13 +100,15 @@ export function validateRsvp(p: RsvpPayload, maxCompanions: number): ValidationE
     } else if (extra + kids > limit) {
       errors.companions =
         limit === 0
-          ? 'Esse convite é individual. Qualquer dúvida, fala com a gente!'
-          : `Esse convite permite até ${limit} acompanhante${limit > 1 ? 's' : ''}. Qualquer dúvida, fala com a gente!`;
+          ? 'Este convite é individual. Qualquer dúvida, fale com a gente!'
+          : `Este convite permite incluir até ${limit} acompanhante${limit > 1 ? 's' : ''}.`;
     } else {
       const needed = extra + kids;
       const names = Array.isArray(p.companionNames) ? p.companionNames : [];
-      const ok = names.length >= needed && names.slice(0, needed).every((n) => typeof n === 'string' && n.trim().length >= 2 && n.length <= 120);
-      if (!ok) errors.companionNames = 'Escreve o nome de cada acompanhante, por favor.';
+      const ok =
+        names.length >= needed &&
+        names.slice(0, needed).every((n) => typeof n === 'string' && n.trim().length >= 2 && n.length <= 120);
+      if (!ok) errors.companionNames = 'Informe o nome de cada acompanhante incluído.';
     }
   }
   return errors;
@@ -119,8 +121,8 @@ export function sanitizeRsvp(p: RsvpPayload) {
   const children = attending ? Math.max(0, Math.floor(Number(p.children)) || 0) : 0;
   const companionNames = attending
     ? (Array.isArray(p.companionNames) ? p.companionNames : [])
-        .slice(0, extraAdults + children)
-        .map((n) => String(n).trim().replace(/\s+/g, ' ').slice(0, 120))
+      .slice(0, extraAdults + children)
+      .map((n) => String(n).trim().replace(/\s+/g, ' ').slice(0, 120))
     : [];
   return {
     fullName: String(p.fullName ?? '').trim().replace(/\s+/g, ' ').slice(0, 120),
@@ -132,4 +134,3 @@ export function sanitizeRsvp(p: RsvpPayload) {
     message: p.message ? String(p.message).trim().slice(0, 500) : null,
   };
 }
-

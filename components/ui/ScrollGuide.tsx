@@ -1,6 +1,6 @@
-'use client';
+"use client";
 
-import { useEffect, useState } from 'react';
+import { useEffect, useState } from "react";
 
 interface StepTarget {
   currentId: string;
@@ -9,11 +9,36 @@ interface StepTarget {
 }
 
 const JOURNEY: StepTarget[] = [
-  { currentId: 'topo', nextId: 'historia', label: 'Desça para ler nossa história' },
-  { currentId: 'historia', nextId: 'grande-dia', label: 'Continue · O Grande Dia' },
-  { currentId: 'grande-dia', nextId: 'informacoes', label: 'Importante · Comanda & valores' },
-  { currentId: 'informacoes', nextId: 'rsvp', label: 'Agora sim · Confirme sua presença' },
-  { currentId: 'rsvp', nextId: 'presentes', label: 'Quase no fim · Lista de presentes' },
+  {
+    currentId: "topo",
+    nextId: "historia",
+    label: "Desça para ler nossa história",
+  },
+  {
+    currentId: "historia",
+    nextId: "grande-dia",
+    label: "Continue · O Grande Dia",
+  },
+  {
+    currentId: "grande-dia",
+    nextId: "traje",
+    label: "Veja a paleta & dicas de traje",
+  },
+  {
+    currentId: "traje",
+    nextId: "informacoes",
+    label: "Importante · Sobre o Jantar",
+  },
+  {
+    currentId: "informacoes",
+    nextId: "rsvp",
+    label: "Agora sim · Confirme sua presença",
+  },
+  {
+    currentId: "rsvp",
+    nextId: "presentes",
+    label: "Quase no fim · Lista de presentes",
+  },
 ];
 
 export function ScrollGuide() {
@@ -32,7 +57,7 @@ export function ScrollGuide() {
       const pct = Math.min(1, Math.max(0, scrollTop / maxScroll));
       setProgress(pct);
 
-      const giftsEl = document.getElementById('presentes');
+      const giftsEl = document.getElementById("presentes");
       const giftsTop = giftsEl ? giftsEl.getBoundingClientRect().top : Infinity;
       // Esconde a pílula quando já chegou na última seção ou no fim da página
       setAtBottom(pct > 0.93 || giftsTop < window.innerHeight * 0.45);
@@ -58,7 +83,8 @@ export function ScrollGuide() {
 
     function onFocusIn(e: FocusEvent) {
       const tag = (e.target as HTMLElement | null)?.tagName;
-      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') setTyping(true);
+      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT")
+        setTyping(true);
     }
 
     function onFocusOut() {
@@ -66,16 +92,16 @@ export function ScrollGuide() {
     }
 
     update();
-    window.addEventListener('scroll', onScroll, { passive: true });
-    window.addEventListener('resize', onScroll, { passive: true });
-    document.addEventListener('focusin', onFocusIn);
-    document.addEventListener('focusout', onFocusOut);
+    window.addEventListener("scroll", onScroll, { passive: true });
+    window.addEventListener("resize", onScroll, { passive: true });
+    document.addEventListener("focusin", onFocusIn);
+    document.addEventListener("focusout", onFocusOut);
     return () => {
       cancelAnimationFrame(raf);
-      window.removeEventListener('scroll', onScroll);
-      window.removeEventListener('resize', onScroll);
-      document.removeEventListener('focusin', onFocusIn);
-      document.removeEventListener('focusout', onFocusOut);
+      window.removeEventListener("scroll", onScroll);
+      window.removeEventListener("resize", onScroll);
+      document.removeEventListener("focusin", onFocusIn);
+      document.removeEventListener("focusout", onFocusOut);
     };
   }, []);
 
@@ -85,7 +111,7 @@ export function ScrollGuide() {
   function goNext() {
     const nextEl = document.getElementById(currentStep.nextId);
     if (nextEl) {
-      nextEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      nextEl.scrollIntoView({ behavior: "smooth", block: "start" });
     }
   }
 
@@ -105,9 +131,9 @@ export function ScrollGuide() {
       {/* Pílula flutuante animada convidando a pessoa a descer até o final */}
       <div
         className={`pointer-events-none fixed inset-x-0 bottom-4 z-40 flex justify-center px-4 transition-all duration-500 ${
-          hidePill ? 'translate-y-8 opacity-0' : 'translate-y-0 opacity-100'
+          hidePill ? "translate-y-8 opacity-0" : "translate-y-0 opacity-100"
         }`}
-        style={{ paddingBottom: 'env(safe-area-inset-bottom)' }}
+        style={{ paddingBottom: "env(safe-area-inset-bottom)" }}
       >
         <button
           type="button"
@@ -116,7 +142,10 @@ export function ScrollGuide() {
           className="anim-float-pill pointer-events-auto inline-flex items-center gap-2.5 rounded-full border border-brick/30 bg-[#fdf8f1]/95 px-5 py-2.5 text-xs font-semibold text-ink shadow-[0_10px_28px_-8px_rgb(52_37_31/0.45)] backdrop-blur-xs transition-colors hover:border-brick hover:text-brick sm:text-sm"
         >
           <span>{currentStep.label}</span>
-          <span className="grid h-6 w-6 place-items-center rounded-full bg-brick text-cream" aria-hidden="true">
+          <span
+            className="grid h-6 w-6 place-items-center rounded-full bg-brick text-cream"
+            aria-hidden="true"
+          >
             <svg
               viewBox="0 0 16 16"
               className="anim-nudge h-3.5 w-3.5"
@@ -134,4 +163,3 @@ export function ScrollGuide() {
     </>
   );
 }
-
