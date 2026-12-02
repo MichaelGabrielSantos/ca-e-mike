@@ -52,7 +52,6 @@ export function RsvpForm({ copy }: { copy: Copy }) {
   const [children, setChildren] = useState(0);
   const [names, setNames] = useState<string[]>([]);
   const [message, setMessage] = useState("");
-  const [showNotesField, setShowNotesField] = useState(false);
 
   const [errors, setErrors] = useState<ValidationErrors>({});
   const [serverError, setServerError] = useState<string | null>(null);
@@ -106,7 +105,6 @@ export function RsvpForm({ copy }: { copy: Copy }) {
             setChildren(rsvp.children);
             setNames(rsvp.companionNames);
             setMessage(rsvp.message ?? "");
-            if (rsvp.message) setShowNotesField(true);
             setHasPrevious(true);
             setResult({
               attending: rsvp.attending,
@@ -167,7 +165,7 @@ export function RsvpForm({ copy }: { copy: Copy }) {
       extraAdults: attending ? extraAdults : 0,
       children: attending ? children : 0,
       companionNames: attending ? names : [],
-      message: attending && message.trim() ? message.trim() : undefined,
+      message: message.trim() ? message.trim() : undefined,
       inviteCode: invite?.code,
       editToken: safeLocal.get(RSVP_TOKEN_KEY) ?? undefined,
       consent: true,
@@ -481,32 +479,29 @@ export function RsvpForm({ copy }: { copy: Copy }) {
             )}
 
             <GroupSummaryCard adults={summary.adults} kids={summary.children} />
+          </div>
+        )}
 
-            {/* Observações importantes recolhidas por padrão para manter o formulário leve */}
-            {!showNotesField ? (
-              <button
-                type="button"
-                onClick={() => setShowNotesField(true)}
-                className="text-xs font-semibold text-ink/65 underline decoration-ink/30 underline-offset-4 hover:text-brick"
-              >
-                + Adicionar observação importante (ex.: restrição alimentar)
-              </button>
-            ) : (
-              <Field
+        {attending !== null && (
+          <div className="anim-fade">
+            <Field
+              id={`${uid}-msg`}
+              label="Quer deixar uma mensagem pra gente? (opcional)"
+              error={errors.message}
+            >
+              <textarea
                 id={`${uid}-msg`}
-                label="Observações importantes (opcional)"
-                error={errors.message}
-              >
-                <textarea
-                  id={`${uid}-msg`}
-                  className="field min-h-20 resize-y text-sm"
-                  value={message}
-                  maxLength={500}
-                  onChange={(e) => setMessage(e.target.value)}
-                  placeholder="Alguma restrição alimentar ou observação para a mesa?"
-                />
-              </Field>
-            )}
+                className="field min-h-22 resize-y text-sm"
+                value={message}
+                maxLength={500}
+                onChange={(e) => setMessage(e.target.value)}
+                placeholder={
+                  attending
+                    ? "Um recadinho pros noivos, restrição alimentar ou observação..."
+                    : "Se quiser mandar um abraço ou uma mensagem pra gente ♥"
+                }
+              />
+            </Field>
           </div>
         )}
 
