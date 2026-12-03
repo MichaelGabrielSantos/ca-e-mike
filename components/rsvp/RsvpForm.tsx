@@ -558,7 +558,7 @@ function GroupSummaryCard({ adults, kids }: { adults: number; kids: number }) {
         </span>
       </div>
       <p className="mt-1.5 text-xs leading-relaxed text-ink/65">
-        Lembrete: o Jantar no restaurante funciona com comanda individual (
+        Lembrete: o jantar no restaurante funciona com comanda individual (
         {formatBRL(PRICING.adult)} por adulto e {formatBRL(PRICING.child)} por
         criança, pagos diretamente ao estabelecimento no dia).
       </p>
