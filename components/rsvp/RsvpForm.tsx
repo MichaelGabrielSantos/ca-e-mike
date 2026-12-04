@@ -10,8 +10,6 @@ import {
   type ReactNode,
 } from "react";
 import {
-  PRICING,
-  formatBRL,
   summarizeGroup,
   validateRsvp,
   type RsvpPayload,
@@ -60,7 +58,6 @@ export function RsvpForm({ copy }: { copy: Copy }) {
     adults: number;
     children: number;
     total: number;
-    estimatedTotal: number;
   } | null>(null);
 
   const topRef = useRef<HTMLDivElement>(null);
@@ -412,14 +409,14 @@ export function RsvpForm({ copy }: { copy: Copy }) {
                 <div className="space-y-2.5">
                   <Stepper
                     label="Adultos acompanhantes"
-                    hint={`${formatBRL(PRICING.adult)} por pessoa no restaurante`}
+                    hint="Cônjuge ou familiares adultos"
                     value={extraAdults}
                     onChange={setExtraAdults}
                     max={max - children}
                   />
                   <Stepper
                     label="Crianças"
-                    hint={`${formatBRL(PRICING.child)} a partir de 5 anos · bebês e até 4 anos não pagam`}
+                    hint="Incluindo bebês e pequenos, para reservarmos os lugares"
                     value={children}
                     onChange={setChildren}
                     max={max - extraAdults}
@@ -482,7 +479,9 @@ export function RsvpForm({ copy }: { copy: Copy }) {
               </fieldset>
             )}
 
-            <GroupSummaryCard adults={summary.adults} kids={summary.children} />
+            {companionsCount > 0 && (
+              <GroupSummaryCard adults={summary.adults} kids={summary.children} />
+            )}
           </div>
         )}
 
@@ -548,12 +547,12 @@ function GroupSummaryCard({ adults, kids }: { adults: number; kids: number }) {
   const totalPeople = adults + kids;
   return (
     <div
-      className="rounded-xl border border-dashed border-ink/15 bg-paper/65 px-4 py-3.5 text-sm"
+      className="rounded-xl border border-dashed border-ink/15 bg-paper/65 px-4 py-3 text-sm"
       aria-live="polite"
     >
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <span className="font-semibold text-ink">
-          Lugares reservados para o seu grupo:
+          Lugares reservados na lista:
         </span>
         <span className="font-serif text-xl text-brick">
           {totalPeople} lugar{totalPeople !== 1 ? "es" : ""} ({adults} adulto
@@ -561,12 +560,6 @@ function GroupSummaryCard({ adults, kids }: { adults: number; kids: number }) {
           {kids > 0 ? ` e ${kids} criança${kids !== 1 ? "s" : ""}` : ""})
         </span>
       </div>
-      <p className="mt-1.5 text-xs leading-relaxed text-ink/65">
-        Lembrete: o jantar no restaurante funciona com comanda individual (
-        {formatBRL(PRICING.adult)} por adulto e {formatBRL(PRICING.child)} por
-        criança a partir de 5 anos, pagos diretamente ao estabelecimento no dia;
-        recém-nascidos, bebês e crianças de até 4 anos não pagam).
-      </p>
     </div>
   );
 }

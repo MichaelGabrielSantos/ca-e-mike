@@ -6,7 +6,6 @@ import { DinnerInfo } from '@/components/sections/DinnerInfo';
 import { Rsvp } from '@/components/sections/Rsvp';
 import { BigDay } from '@/components/sections/BigDay';
 import { OurStory } from '@/components/sections/OurStory';
-import { Gifts } from '@/components/sections/Gifts';
 import { Footer } from '@/components/sections/Footer';
 import { RevealObserver } from '@/components/ui/RevealObserver';
 import { GuestProvider } from '@/components/guest/GuestContext';
@@ -26,7 +25,6 @@ export default function Home() {
         <Rsvp />
         <BigDay />
         <OurStory />
-        <Gifts />
       </main>
       <Footer />
       <RevealObserver />

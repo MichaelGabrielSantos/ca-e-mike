@@ -33,18 +33,16 @@ export interface GroupSummary {
   adults: number;
   children: number;
   total: number;
-  estimatedTotal: number;
 }
 
 export function summarizeGroup(attending: boolean, extraAdults: number, children: number): GroupSummary {
-  if (!attending) return { adults: 0, children: 0, total: 0, estimatedTotal: 0 };
+  if (!attending) return { adults: 0, children: 0, total: 0 };
   const adults = 1 + Math.max(0, Math.floor(extraAdults) || 0);
   const kids = Math.max(0, Math.floor(children) || 0);
   return {
     adults,
     children: kids,
     total: adults + kids,
-    estimatedTotal: adults * PRICING.adult + kids * PRICING.child,
   };
 }
 

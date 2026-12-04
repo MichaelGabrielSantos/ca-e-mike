@@ -11,7 +11,6 @@ const NAV_ITEMS = [
   { id: 'rsvp', label: 'Confirmar presença' },
   { id: 'grande-dia', label: 'O grande dia' },
   { id: 'historia', label: 'Nossa história' },
-  { id: 'presentes', label: 'Presentes' },
 ] as const;
 
 export function SiteNav() {
