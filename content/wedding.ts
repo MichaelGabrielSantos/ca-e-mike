@@ -238,7 +238,7 @@ export const wedding = {
   /** Seção 07: Presentes (discreta e opcional) */
   gifts: {
     eyebrow: 'opcional',
-    title: 'Se quiser nos presentear...',
+    title: 'Presentes',
     text: 'Sua presença à nossa mesa é o que realmente importa, por isso presentes não são esperados nem obrigatórios. Para quem espontaneamente desejar deixar uma lembrança, reunimos algumas sugestões abaixo.',
     button: 'Ver sugestões de presentes',
     externalListUrl: null as string | null,
