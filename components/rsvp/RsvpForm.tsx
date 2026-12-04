@@ -419,7 +419,7 @@ export function RsvpForm({ copy }: { copy: Copy }) {
                   />
                   <Stepper
                     label="Crianças"
-                    hint={`${formatBRL(PRICING.child)} por criança no restaurante`}
+                    hint={`${formatBRL(PRICING.child)} por criança · cardápio adaptado ao paladar infantil`}
                     value={children}
                     onChange={setChildren}
                     max={max - extraAdults}

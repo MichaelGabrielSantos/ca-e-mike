@@ -103,6 +103,8 @@ export const wedding = {
     eyebrow: 'o essencial',
     title: 'Informações importantes',
     includedItems: ['Entrada', 'Prato principal', 'Sobremesa', 'Bebidas'],
+    kidsMenuNote:
+      'Para as crianças, o cardápio é diferente, com refeições mais adaptáveis ao paladar infantil.',
   },
 
   /** Seção 03: Confirmação de Presença */

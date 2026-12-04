@@ -82,6 +82,9 @@ export function InviteSummary() {
                   <span className="mt-0.5 block text-sm text-ink-soft">
                     Inclui {summary.includedItems.join(', ').toLowerCase()}.
                   </span>
+                  <span className="mt-1 block text-xs leading-relaxed text-ink/70">
+                    {summary.kidsMenuNote}
+                  </span>
                   {venue.menuUrl && (
                     <a
                       href={venue.menuUrl}
