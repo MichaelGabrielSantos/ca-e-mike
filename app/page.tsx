@@ -1,8 +1,9 @@
 import { SiteNav } from '@/components/ui/SiteNav';
 import { Hero } from '@/components/sections/Hero';
 import { InviteSummary } from '@/components/sections/InviteSummary';
-import { Rsvp } from '@/components/sections/Rsvp';
 import { ImportantInfo } from '@/components/sections/ImportantInfo';
+import { DinnerInfo } from '@/components/sections/DinnerInfo';
+import { Rsvp } from '@/components/sections/Rsvp';
 import { BigDay } from '@/components/sections/BigDay';
 import { OurStory } from '@/components/sections/OurStory';
 import { Gifts } from '@/components/sections/Gifts';
@@ -20,8 +21,9 @@ export default function Home() {
       <Hero />
       <main>
         <InviteSummary />
-        <Rsvp />
         <ImportantInfo />
+        <DinnerInfo />
+        <Rsvp />
         <BigDay />
         <OurStory />
         <Gifts />

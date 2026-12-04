@@ -134,6 +134,24 @@ export const wedding = {
     signOff: 'Com amor,',
   },
 
+  /** Post em folha de caderno explicando como funciona e os valores do jantar */
+  dinnerInfo: {
+    eyebrow: 'um recadinho importante',
+    title: 'Sobre o nosso jantar',
+    includedItems: ['Entrada', 'Prato principal', 'Sobremesa', 'Bebidas'],
+    adultsDetail: 'entrada + prato principal + sobremesa + bebidas',
+    kidsDetail: '50% do valor adulto',
+    kidsMenuNote:
+      'Para as crianças, o cardápio é diferente, com refeições mais adaptáveis ao paladar infantil.',
+    paragraphs: [
+      'Um detalhe importante para organizarmos tudo com carinho: nossa comemoração será um jantar completo no restaurante Mézi, com comanda individual.',
+      'Queremos que todos saibam dessa informação com antecedência para que possam se organizar tranquilamente.',
+    ],
+    closing:
+      'E, acima de tudo, queremos deixar uma coisa muito clara: o mais importante para nós é ter você presente. Sua companhia é o que realmente faz esse dia especial.',
+    ctaLabel: 'Agora sim · Confirme sua presença',
+  },
+
   /** Seção 05: O grande dia (localização, chegada e trajes, sem duplicar dados anteriores) */
   bigDay: {
     eyebrow: 'localização & orientações',

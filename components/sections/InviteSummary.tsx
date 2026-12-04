@@ -85,16 +85,12 @@ export function InviteSummary() {
                   <span className="mt-1 block text-xs leading-relaxed text-ink/70">
                     {summary.kidsMenuNote}
                   </span>
-                  {venue.menuUrl && (
-                    <a
-                      href={venue.menuUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="mt-1.5 inline-block text-xs font-semibold text-brick underline decoration-wavy underline-offset-3 hover:text-wine"
-                    >
-                      Ver cardápio oficial ↗
-                    </a>
-                  )}
+                  <a
+                    href="#jantar"
+                    className="mt-1.5 inline-block text-xs font-semibold text-brick underline decoration-wavy underline-offset-3 hover:text-wine"
+                  >
+                    Entenda como funciona e valores ↓
+                  </a>
                 </dd>
               </div>
             </div>

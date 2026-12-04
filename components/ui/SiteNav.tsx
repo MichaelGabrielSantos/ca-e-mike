@@ -6,8 +6,9 @@ import { wedding } from '@/content/wedding';
 const NAV_ITEMS = [
   { id: 'topo', label: 'Início' },
   { id: 'essencial', label: 'O essencial' },
-  { id: 'rsvp', label: 'Confirmar presença' },
   { id: 'celebrar', label: 'Como celebraremos' },
+  { id: 'jantar', label: 'Sobre o jantar' },
+  { id: 'rsvp', label: 'Confirmar presença' },
   { id: 'grande-dia', label: 'O grande dia' },
   { id: 'historia', label: 'Nossa história' },
   { id: 'presentes', label: 'Presentes' },
@@ -92,7 +93,7 @@ export function SiteNav() {
           </a>
 
           {/* Links rápidos no desktop */}
-          <ul className="hidden items-center gap-5 lg:flex">
+          <ul className="hidden items-center gap-3.5 lg:flex xl:gap-5">
             {NAV_ITEMS.filter((i) => i.id !== 'rsvp').map((item) => {
               const isActive = activeId === item.id;
               return (
