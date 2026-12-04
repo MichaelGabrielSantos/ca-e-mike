@@ -17,7 +17,7 @@ function renderWithBoldComanda(text: string) {
 }
 
 export function DinnerInfo() {
-  const { dinnerInfo, couple, venue } = wedding;
+  const { dinnerInfo, couple } = wedding;
   const [p1, p2] = dinnerInfo.paragraphs;
 
   return (
@@ -83,10 +83,16 @@ export function DinnerInfo() {
                   value={formatBRL(PRICING.adult)}
                 />
                 <PriceRow
-                  label="Crianças"
+                  label={dinnerInfo.kidsLabel}
                   detail={dinnerInfo.kidsDetail}
                   subdetail={dinnerInfo.kidsMenuNote}
                   value={formatBRL(PRICING.child)}
+                />
+                <PriceRow
+                  label={dinnerInfo.freeKidsLabel}
+                  detail={dinnerInfo.freeKidsDetail}
+                  value={dinnerInfo.freeKidsValue}
+                  highlight
                 />
               </div>
 
@@ -143,11 +149,13 @@ function PriceRow({
   detail,
   subdetail,
   value,
+  highlight = false,
 }: {
   label: string;
   detail: string;
   subdetail?: string;
   value: string;
+  highlight?: boolean;
 }) {
   return (
     <div className="flex items-baseline justify-between gap-3 py-1.5">
@@ -162,7 +170,11 @@ function PriceRow({
           </p>
         )}
       </div>
-      <span className="shrink-0 font-serif text-2xl text-ink tabular-nums">
+      <span
+        className={`shrink-0 font-serif tabular-nums ${
+          highlight ? "text-xl text-brick sm:text-2xl" : "text-2xl text-ink"
+        }`}
+      >
         {value}
       </span>
     </div>

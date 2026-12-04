@@ -284,6 +284,14 @@ export async function createInvite(label: string, maxCompanions: number, rawPhon
   throw new Error('Não foi possível gerar um código. Tente de novo.');
 }
 
+export async function updateInviteLabel(code: string, label: string): Promise<void> {
+  if (!isInviteCodeFormat(code)) throw new Error('Código de convite inválido.');
+  await ensureSchema();
+  const cleanLabel = label.trim().replace(/\s+/g, ' ').slice(0, 80);
+  if (cleanLabel.length < 2) throw new Error('Informe o nome do convidado ou família.');
+  await sql()`UPDATE invites SET label = ${cleanLabel} WHERE code = ${code}`;
+}
+
 export async function updateInviteMaxCompanions(code: string, maxCompanions: number): Promise<void> {
   if (!isInviteCodeFormat(code)) return;
   await ensureSchema();

@@ -8,6 +8,7 @@ import {
   deleteInviteAction,
   saveSettingsAction,
   updateInviteCompanionsAction,
+  updateInviteLabelAction,
 } from './actions';
 
 export function SettingsForm({ settings }: { settings: Settings }) {
@@ -111,7 +112,34 @@ export function InviteManager({ invites }: { invites: InviteWithStatus[] }) {
   const [copied, setCopied] = useState<string | null>(null);
   const [filter, setFilter] = useState<InviteFilter>('all');
   const [search, setSearch] = useState('');
+  const [editingCode, setEditingCode] = useState<string | null>(null);
+  const [editLabel, setEditLabel] = useState('');
+  const [editError, setEditError] = useState<string | null>(null);
   const [mutPending, start] = useTransition();
+
+  function startEditLabel(inv: InviteWithStatus) {
+    setEditError(null);
+    setEditingCode(inv.code);
+    setEditLabel(inv.label);
+  }
+
+  function cancelEditLabel() {
+    setEditError(null);
+    setEditingCode(null);
+    setEditLabel('');
+  }
+
+  function saveEditLabel(code: string) {
+    setEditError(null);
+    start(async () => {
+      const res = await updateInviteLabelAction(code, editLabel);
+      if (res.error) {
+        setEditError(res.error);
+      } else {
+        setEditingCode(null);
+      }
+    });
+  }
 
   useEffect(() => setOrigin(window.location.origin), []);
   useEffect(() => {
@@ -138,7 +166,7 @@ export function InviteManager({ invites }: { invites: InviteWithStatus[] }) {
 
   function whatsappShareHref(inv: InviteWithStatus) {
     const url = inviteUrl(inv.code);
-    const msg = `Oi, ${inv.label}! 💌 Preparamos nosso site e convite de casamento com muito carinho pra você. Acesse pelo seu link especial:\n${url}`;
+    const msg = `Oi, ${inv.label}! 💌 Preparamos nosso site e convite de casamento com muito carinho pra você.\n\nEncontramos essa forma de tornar o nosso casamento possível. Sabemos que é um formato diferente, mas gostaríamos muito da sua presença!\n\nAcesse pelo seu link especial:\n${url}`;
     const target = inv.phone ? `https://wa.me/${inv.phone}` : 'https://wa.me/';
     return `${target}?text=${encodeURIComponent(msg)}`;
   }
@@ -293,32 +321,83 @@ export function InviteManager({ invites }: { invites: InviteWithStatus[] }) {
           <ul className={`mt-4 divide-y divide-ink/8 ${mutPending ? 'opacity-60' : ''}`}>
             {filtered.map((inv) => (
               <li key={inv.code} className="flex flex-wrap items-center justify-between gap-3 py-3.5">
-                <div className="min-w-0">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="font-semibold text-ink">{inv.label}</span>
-                    {!inv.responded ? (
-                      <span className="rounded-full bg-amber-500/15 px-2.5 py-0.5 text-xs font-semibold text-amber-900">
-                        ⏳ aguardando resposta
-                      </span>
-                    ) : inv.attending ? (
-                      <span className="rounded-full bg-emerald-700/12 px-2.5 py-0.5 text-xs font-bold text-emerald-900">
-                        ✓ vai ({inv.confirmedAdults} adulto{inv.confirmedAdults > 1 ? 's' : ''}
-                        {inv.confirmedChildren > 0
-                          ? ` + ${inv.confirmedChildren} criança${inv.confirmedChildren > 1 ? 's' : ''}`
-                          : ''}
-                        )
-                      </span>
-                    ) : (
-                      <span className="rounded-full bg-ink/10 px-2.5 py-0.5 text-xs font-semibold text-ink/65">
-                        ✗ não poderá ir
-                      </span>
-                    )}
-                    {inv.giftsCount > 0 && (
-                      <span className="rounded-full bg-brick/12 px-2.5 py-0.5 text-xs font-semibold text-brick">
-                        🎁 {inv.giftsCount} presente{inv.giftsCount > 1 ? 's' : ''}
-                      </span>
-                    )}
-                  </div>
+                <div className="min-w-0 flex-1">
+                  {editingCode === inv.code ? (
+                    <form
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        saveEditLabel(inv.code);
+                      }}
+                      className="mb-1.5 flex flex-wrap items-center gap-2"
+                    >
+                      <input
+                        autoFocus
+                        value={editLabel}
+                        onChange={(e) => setEditLabel(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Escape') cancelEditLabel();
+                        }}
+                        maxLength={80}
+                        aria-label="Novo nome do convite"
+                        className="field max-w-xs py-1.5 text-sm"
+                      />
+                      <button
+                        type="submit"
+                        disabled={mutPending}
+                        className="rounded-full bg-brick px-3.5 py-1.5 text-xs font-semibold text-cream transition-colors hover:bg-wine disabled:opacity-50"
+                      >
+                        Salvar
+                      </button>
+                      <button
+                        type="button"
+                        onClick={cancelEditLabel}
+                        disabled={mutPending}
+                        className="rounded-full border border-ink/15 px-3 py-1.5 text-xs font-semibold text-ink/70 hover:border-ink/40 hover:text-ink"
+                      >
+                        Cancelar
+                      </button>
+                      {editError && (
+                        <span className="w-full text-xs font-medium text-brick" role="alert">
+                          {editError}
+                        </span>
+                      )}
+                    </form>
+                  ) : (
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-semibold text-ink">{inv.label}</span>
+                      <button
+                        type="button"
+                        onClick={() => startEditLabel(inv)}
+                        disabled={mutPending}
+                        className="rounded-full border border-ink/15 bg-cream/65 px-2.5 py-0.5 text-xs font-medium text-ink/70 transition-colors hover:border-brick hover:text-brick"
+                        title="Alterar nome deste convite sem mudar o link"
+                      >
+                        ✎ Editar nome
+                      </button>
+                      {!inv.responded ? (
+                        <span className="rounded-full bg-amber-500/15 px-2.5 py-0.5 text-xs font-semibold text-amber-900">
+                          ⏳ aguardando resposta
+                        </span>
+                      ) : inv.attending ? (
+                        <span className="rounded-full bg-emerald-700/12 px-2.5 py-0.5 text-xs font-bold text-emerald-900">
+                          ✓ vai ({inv.confirmedAdults} adulto{inv.confirmedAdults > 1 ? 's' : ''}
+                          {inv.confirmedChildren > 0
+                            ? ` + ${inv.confirmedChildren} criança${inv.confirmedChildren > 1 ? 's' : ''}`
+                            : ''}
+                          )
+                        </span>
+                      ) : (
+                        <span className="rounded-full bg-ink/10 px-2.5 py-0.5 text-xs font-semibold text-ink/65">
+                          ✗ não poderá ir
+                        </span>
+                      )}
+                      {inv.giftsCount > 0 && (
+                        <span className="rounded-full bg-brick/12 px-2.5 py-0.5 text-xs font-semibold text-brick">
+                          🎁 {inv.giftsCount} presente{inv.giftsCount > 1 ? 's' : ''}
+                        </span>
+                      )}
+                    </div>
+                  )}
 
                   {/* Controle inline de quantas pessoas esse convidado pode incluir */}
                   <div className="mt-1.5 flex flex-wrap items-center gap-2 text-xs text-ink/65">

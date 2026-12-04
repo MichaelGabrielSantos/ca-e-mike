@@ -419,7 +419,7 @@ export function RsvpForm({ copy }: { copy: Copy }) {
                   />
                   <Stepper
                     label="Crianças"
-                    hint={`${formatBRL(PRICING.child)} por criança · cardápio adaptado ao paladar infantil`}
+                    hint={`${formatBRL(PRICING.child)} a partir de 5 anos · bebês e até 4 anos não pagam`}
                     value={children}
                     onChange={setChildren}
                     max={max - extraAdults}
@@ -451,7 +451,11 @@ export function RsvpForm({ copy }: { copy: Copy }) {
                             className="field py-3 text-sm"
                             autoCapitalize="words"
                             value={n}
-                            placeholder={`${label}: nome completo`}
+                            placeholder={
+                              isKid
+                                ? `${label}: nome completo (e idade, se tiver até 4 anos)`
+                                : `${label}: nome completo`
+                            }
                             maxLength={120}
                             aria-invalid={
                               Boolean(errors.companionNames) &&
@@ -560,7 +564,8 @@ function GroupSummaryCard({ adults, kids }: { adults: number; kids: number }) {
       <p className="mt-1.5 text-xs leading-relaxed text-ink/65">
         Lembrete: o jantar no restaurante funciona com comanda individual (
         {formatBRL(PRICING.adult)} por adulto e {formatBRL(PRICING.child)} por
-        criança, pagos diretamente ao estabelecimento no dia).
+        criança a partir de 5 anos, pagos diretamente ao estabelecimento no dia;
+        recém-nascidos, bebês e crianças de até 4 anos não pagam).
       </p>
     </div>
   );

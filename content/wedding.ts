@@ -104,7 +104,7 @@ export const wedding = {
     title: 'Informações importantes',
     includedItems: ['Entrada', 'Prato principal', 'Sobremesa', 'Bebidas'],
     kidsMenuNote:
-      'Para as crianças, o cardápio é diferente, com refeições mais adaptáveis ao paladar infantil.',
+      'Recém-nascidos, bebês e crianças de até 4 anos não pagam. Para as demais crianças, o cardápio é diferente, com refeições mais adaptáveis ao paladar infantil.',
   },
 
   /** Seção 03: Confirmação de Presença */
@@ -140,9 +140,13 @@ export const wedding = {
     title: 'Sobre o nosso jantar',
     includedItems: ['Entrada', 'Prato principal', 'Sobremesa', 'Bebidas'],
     adultsDetail: 'entrada + prato principal + sobremesa + bebidas',
+    kidsLabel: 'Crianças (a partir de 5 anos)',
     kidsDetail: '50% do valor adulto',
     kidsMenuNote:
-      'Para as crianças, o cardápio é diferente, com refeições mais adaptáveis ao paladar infantil.',
+      'O cardápio é diferente, com refeições mais adaptáveis ao paladar infantil.',
+    freeKidsLabel: 'Bebês e crianças até 4 anos',
+    freeKidsDetail: 'incluindo recém-nascidos',
+    freeKidsValue: 'Não pagam',
     paragraphs: [
       'Um detalhe importante para organizarmos tudo com carinho: nossa comemoração será um jantar completo no restaurante Mézi, com comanda individual.',
       'Queremos que todos saibam dessa informação com antecedência para que possam se organizar tranquilamente.',

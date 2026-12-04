@@ -11,6 +11,7 @@ import {
   deleteInvite,
   deleteRsvp,
   toggleGiftActive,
+  updateInviteLabel,
   updateInviteMaxCompanions,
   updateRsvpAdmin,
   updateSettings,
@@ -79,6 +80,17 @@ export async function createInviteAction(_prev: ActionState, form: FormData): Pr
     const inv = await createInvite(label, max, phone);
     revalidatePath('/admin');
     return { ok: `Convite criado para ${inv.label} (/c/${inv.code})` };
+  } catch (e) {
+    return { error: (e as Error).message };
+  }
+}
+
+export async function updateInviteLabelAction(code: string, label: string): Promise<{ error?: string }> {
+  await requireAdmin();
+  try {
+    await updateInviteLabel(code, label);
+    revalidatePath('/admin');
+    return {};
   } catch (e) {
     return { error: (e as Error).message };
   }
