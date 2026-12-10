@@ -59,10 +59,10 @@ export interface Rsvp {
 /**
  * quota   = cota via Pix (sem limite, itens bem-humorados)
  * product = produto comprado na loja (1+ unidades, vários links de loja)
- * hybrid  = produto caro: dá para ajudar com cotas E/OU comprar inteiro pelos links.
+ * hybrid  = produto caro: dá para ajudar com cotas OU comprar inteiro pelos links.
  *           total_slots = nº de cotas, price_cents = valor de cada cota.
- *           Cotas e compra inteira coexistem: o item inteiro só pode ser comprado por UMA pessoa
- *           e as cotas vão até completar total_slots, de forma independente.
+ *           Comprar inteiro é possível mesmo com cotas já dadas, mas encerra o item (some da lista
+ *           e as cotas fecham). Completar todas as cotas também encerra o item.
  */
 export type GiftKind = 'quota' | 'product' | 'hybrid';
 export type ClaimMode = 'quota' | 'full';
@@ -514,6 +514,14 @@ function toGiftItem(r: GiftRow, hideQuotaClaims = false): GiftItemRecord {
   };
 }
 
+/** Item já esgotado: produto sem unidades, ou híbrido comprado inteiro / com cotas completas. */
+function isExhausted(g: GiftItemRecord): boolean {
+  if (g.kind === 'product') return g.availableSlots <= 0;
+  if (g.kind === 'hybrid') return !g.fullAvailable || g.availableSlots <= 0;
+  return false;
+}
+
+/** Lista pública: só itens ativos que ainda podem ser escolhidos (os esgotados somem). */
 export async function listPublicGifts(): Promise<GiftItemRecord[]> {
   await ensureSchema();
   const rows = (await sql()`
@@ -525,7 +533,7 @@ export async function listPublicGifts(): Promise<GiftItemRecord[]> {
     WHERE g.active = true
     ORDER BY g.sort_order ASC, g.id ASC
   `) as GiftRow[];
-  return rows.map((r) => toGiftItem(r, true));
+  return rows.map((r) => toGiftItem(r, true)).filter((g) => !isExhausted(g));
 }
 
 export async function listAllGiftsAdmin(): Promise<GiftItemRecord[]> {
@@ -755,8 +763,9 @@ export async function claimGift(params: {
   // Regras por tipo:
   // - quota: sem limite, até 20 cotas por registro
   // - product: 1 unidade por reserva, até acabar as unidades
-  // - hybrid 'quota': cotas até completar o total; 'full': uma única pessoa compra o item inteiro
-  //   (cotas e compra inteira são independentes)
+  // - hybrid 'quota': cotas até completar o total, enquanto ninguém comprou inteiro
+  // - hybrid 'full': uma única pessoa compra o item inteiro, enquanto as cotas não completaram;
+  //   depois disso o item está encerrado (nem cota, nem outra compra)
   const mode: ClaimMode | null = kind === 'hybrid' ? (params.mode === 'full' ? 'full' : 'quota') : null;
   const askedQty = Math.min(MAX_QUOTA_QTY, Math.max(1, Math.floor(Number(params.quantity) || 1)));
   const qty = kind === 'product' || mode === 'full' ? 1 : askedQty;
@@ -779,8 +788,8 @@ export async function claimGift(params: {
       AND g.kind = ${kind}
       AND (
         ${rule} = 'free'
-        OR (${rule} = 'single' AND u.fulls = 0)
-        OR (${rule} = 'fits' AND u.used + ${qty} <= g.total_slots)
+        OR (${rule} = 'single' AND u.fulls = 0 AND u.used < g.total_slots)
+        OR (${rule} = 'fits' AND u.fulls = 0 AND u.used + ${qty} <= g.total_slots)
       )
     RETURNING id
   `;
@@ -807,9 +816,9 @@ export async function claimGift(params: {
   if (!inserted[0]) {
     const error =
       mode === 'full'
-        ? 'Alguém acabou de marcar que vai comprar esse presente inteiro. Se quiser, ainda dá para ajudar com cotas 🙂'
+        ? 'Ops! Esse presente acabou de ser escolhido por outra pessoa. Dá uma olhada nas outras sugestões 🙂'
         : mode === 'quota'
-          ? 'Não há mais essa quantidade de cotas disponível. Atualizamos a lista pra você.'
+          ? 'Não há mais essa quantidade de cotas (ou alguém acabou de escolher o presente inteiro). Atualizamos a lista pra você.'
           : 'Ops! Alguém acabou de escolher esse presente. Dá uma olhada nas outras sugestões 🙂';
     return { ok: false, status: 409, error };
   }

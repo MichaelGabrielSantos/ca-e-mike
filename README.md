@@ -18,8 +18,8 @@ Site convite digital desenvolvido em **Next.js 15 (App Router) + React 19 + Type
   - **Convites individuais personalizados (`/c/codigo`):** mostra o nome da pessoa no Hero, no cartão do Grande Dia, no bilhete de Informações Importantes e no RSVP, além de acompanhar em tempo real quem já respondeu e permitir enviar o link direto pelo WhatsApp.
   - **Gestão da Lista de Presentes & Chave Pix:** três tipos de presente:
     - **Cotas via Pix** (itens bem-humorados, com Pix Copia e Cola automático);
-    - **Produto por link de loja** — até 6 lojas por produto; trava quando reservado para ninguém comprar repetido;
-    - **Produto caro: Cotas + Lojas** — o convidado ajuda com cotas *e/ou* compra inteiro. As duas convivem: o item inteiro só pode ser marcado por uma pessoa (os links de loja somem depois disso) e as cotas seguem até completar.
+    - **Produto por link de loja** — até 6 lojas por produto; sai da lista quando todas as unidades são reservadas, para ninguém comprar repetido;
+    - **Produto caro: Cotas + Lojas** — o convidado ajuda com cotas *ou* compra inteiro (mesmo que já existam cotas). Quando alguém marca a compra inteira, ou as cotas completam, o item sai da lista do site.
     - Pix simbólico de valor livre.
   - **Endereço de entrega:** configurado no admin e mostrado só para quem reservou algo para comprar na loja (não fica público no site).
   - **Métricas de RSVP e exportação para CSV.**

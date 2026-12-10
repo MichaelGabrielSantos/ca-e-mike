@@ -175,9 +175,9 @@ export function GiftAdminManager({
         </div>
         {kind === 'hybrid' && (
           <p className="mt-2 text-xs text-ink/60">
-            O convidado pode ajudar com cotas via Pix <strong>e/ou</strong> comprar o item inteiro em uma das lojas.
-            As duas coisas convivem: o item inteiro só pode ser marcado por uma pessoa (some das lojas depois disso)
-            e as cotas seguem até completar.
+            O convidado pode ajudar com cotas via Pix <strong>ou</strong> comprar o item inteiro em uma das lojas
+            (mesmo que já tenha cotas). Quando alguém marca que vai comprar inteiro, ou quando as cotas completam,
+            o item sai da lista do site — vocês continuam vendo tudo aqui.
           </p>
         )}
 
@@ -382,7 +382,7 @@ export function GiftAdminManager({
                           ? `Cota: ${formatCents(g.priceCents)} (${g.claimedSlots} recebida${g.claimedSlots !== 1 ? 's' : ''})`
                           : g.kind === 'hybrid'
                             ? hybridAdminBadge(g, claims)
-                            : `${g.claimedSlots}/${g.totalSlots} reservado`}
+                            : `${g.claimedSlots}/${g.totalSlots} reservado${g.availableSlots <= 0 ? ' — fora da lista' : ''}`}
                       </span>
                       {!g.active && (
                         <span className="rounded-full bg-ink/10 px-2 py-0.5 text-xs text-ink/55">oculto</span>
@@ -486,7 +486,9 @@ export function GiftAdminManager({
 function hybridAdminBadge(g: GiftItemRecord, claims: GiftClaimRecord[]): string {
   const full = claims.find((c) => c.giftId === g.id && c.mode === 'full');
   const quotas = `${g.claimedSlots}/${g.totalSlots} cotas de ${formatCents(g.priceCents)}`;
-  return full ? `${quotas} · inteiro: ${full.guestName}` : quotas;
+  if (full) return `${quotas} · comprado inteiro por ${full.guestName} — fora da lista`;
+  if (g.availableSlots <= 0) return `${quotas} · cotas completas — fora da lista`;
+  return quotas;
 }
 
 function HybridPriceFields({

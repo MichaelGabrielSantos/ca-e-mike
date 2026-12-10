@@ -163,8 +163,7 @@ export function GiftRegistry({
     setActiveId(target);
     setJustReservedTitle(null);
     const g = typeof target === 'number' ? gifts.find((x) => x.id === target) : null;
-    // Abre na opção que ainda está disponível (comprar inteiro primeiro, se der)
-    setHybridMode(g?.kind === 'hybrid' && g.fullAvailable ? 'full' : 'quota');
+    setHybridMode('full');
     setQty(1);
     setSymbolicValue('');
     setNote('');
@@ -210,7 +209,7 @@ export function GiftRegistry({
         setJustReservedTitle(gift.title);
         setFeedback({
           type: 'ok',
-          text: `Prontinho, ${chosenName}! "${gift.title}" ficou marcado no seu nome e já aparece como escolhido para os outros. ♥`,
+          text: `Prontinho, ${chosenName}! "${gift.title}" ficou marcado no seu nome e saiu da lista, então ninguém vai comprar repetido. ♥`,
         });
       } else {
         setFeedback({
@@ -321,16 +320,14 @@ export function GiftRegistry({
               <div className="space-y-3">
                 {/* Lista compacta e discreta de sugestões (miniaturas pequenas, sem vitrine comercial) */}
                 {gifts.map((g) => {
-                  const quotasLeft = g.kind === 'hybrid' && g.availableSlots > 0;
+                  // O servidor já esconde itens esgotados; isto só cobre o intervalo até a próxima atualização
                   const soldOut =
                     g.kind === 'product'
                       ? g.availableSlots <= 0
                       : g.kind === 'hybrid'
-                        ? !quotasLeft && !g.fullAvailable
+                        ? g.availableSlots <= 0 || !g.fullAvailable
                         : false;
-                  // Opção efetiva do híbrido: respeita o que ainda está disponível
-                  const hMode: 'quota' | 'full' =
-                    g.kind !== 'hybrid' ? 'full' : !g.fullAvailable ? 'quota' : !quotasLeft ? 'full' : hybridMode;
+                  const hMode: 'quota' | 'full' = g.kind === 'hybrid' ? hybridMode : 'full';
                   const isOpen = activeId === g.id && !soldOut;
                   const unitCents = g.priceCents;
 
@@ -375,14 +372,9 @@ export function GiftRegistry({
                                   : `Valor aprox. ${formatCents(unitCents)}`}
                             </p>
                           )}
-                          {g.kind === 'hybrid' && !soldOut && (g.claimedSlots > 0 || !g.fullAvailable) && (
+                          {g.kind === 'hybrid' && !soldOut && g.claimedSlots > 0 && (
                             <p className="mt-0.5 text-xs text-ink/55">
-                              {quotasLeft
-                                ? g.claimedSlots > 0
-                                  ? `Faltam ${g.availableSlots} de ${g.totalSlots} cotas`
-                                  : `${g.totalSlots} cotas disponíveis`
-                                : 'Cotas completas ♥'}
-                              {!g.fullAvailable && ' · item inteiro já escolhido'}
+                              Faltam {g.availableSlots} de {g.totalSlots} cotas
                             </p>
                           )}
                           {soldOut && (
@@ -415,32 +407,25 @@ export function GiftRegistry({
                             </div>
                           )}
 
-                          {g.kind === 'hybrid' &&
-                            (g.fullAvailable && quotasLeft ? (
-                              <div className="inline-flex w-full rounded-full bg-ink/5 p-1 text-xs font-semibold">
-                                {(['full', 'quota'] as const).map((m) => (
-                                  <button
-                                    key={m}
-                                    type="button"
-                                    onClick={() => {
-                                      setHybridMode(m);
-                                      setQty(1);
-                                    }}
-                                    className={`flex-1 rounded-full px-3 py-2 transition-colors ${
-                                      hMode === m ? 'bg-cream text-ink shadow-xs' : 'text-ink/60'
-                                    }`}
-                                  >
-                                    {m === 'full' ? 'Comprar o presente inteiro' : 'Ajudar com cotas via Pix'}
-                                  </button>
-                                ))}
-                              </div>
-                            ) : (
-                              <p className="text-xs leading-relaxed text-ink-soft">
-                                {g.fullAvailable
-                                  ? 'As cotas deste presente já foram completadas, mas ainda dá para comprá-lo inteiro.'
-                                  : 'Alguém já vai dar este presente inteiro, mas ainda dá para ajudar com cotas via Pix.'}
-                              </p>
-                            ))}
+                          {g.kind === 'hybrid' && (
+                            <div className="inline-flex w-full rounded-full bg-ink/5 p-1 text-xs font-semibold">
+                              {(['full', 'quota'] as const).map((m) => (
+                                <button
+                                  key={m}
+                                  type="button"
+                                  onClick={() => {
+                                    setHybridMode(m);
+                                    setQty(1);
+                                  }}
+                                  className={`flex-1 rounded-full px-3 py-2 transition-colors ${
+                                    hMode === m ? 'bg-cream text-ink shadow-xs' : 'text-ink/60'
+                                  }`}
+                                >
+                                  {m === 'full' ? 'Comprar o presente inteiro' : 'Ajudar com cotas via Pix'}
+                                </button>
+                              ))}
+                            </div>
+                          )}
 
                           {g.kind === 'quota' || (g.kind === 'hybrid' && hMode === 'quota') ? (
                             <>
