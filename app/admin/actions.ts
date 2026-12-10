@@ -12,6 +12,8 @@ import {
   deleteInvite,
   deleteRsvp,
   toggleGiftActive,
+  updateGiftStoreLinks,
+  type StoreLink,
   updateInviteLabel,
   updateInviteMaxCompanions,
   updateRsvpAdmin,
@@ -58,6 +60,7 @@ export async function saveSettingsAction(_prev: ActionState, form: FormData): Pr
   const pixKey = String(form.get('pixKey') ?? '');
   const pixReceiverName = String(form.get('pixReceiverName') ?? '');
   const pixCity = String(form.get('pixCity') ?? '');
+  const deliveryAddress = String(form.get('deliveryAddress') ?? '');
 
   if (!Number.isInteger(max) || max < 0 || max > 12) return { error: 'Limite deve ser entre 0 e 12.' };
   await updateSettings({
@@ -66,6 +69,7 @@ export async function saveSettingsAction(_prev: ActionState, form: FormData): Pr
     pixKey,
     pixReceiverName,
     pixCity,
+    deliveryAddress,
   });
   revalidatePath('/admin');
   if (!pixKey.trim()) return { ok: 'Configurações salvas (sem chave Pix: as cotas não mostram Pix Copia e Cola).' };
@@ -138,13 +142,15 @@ export async function deleteRsvpAction(id: number): Promise<void> {
 
 export async function createGiftAction(_prev: ActionState, form: FormData): Promise<ActionState> {
   await requireAdmin();
-  const kind = String(form.get('kind') ?? 'quota') === 'product' ? 'product' : 'quota';
+  const rawKind = String(form.get('kind') ?? 'quota');
+  const kind = rawKind === 'product' || rawKind === 'hybrid' ? rawKind : 'quota';
   const title = String(form.get('title') ?? '');
   const description = String(form.get('description') ?? '');
   const emoji = String(form.get('emoji') ?? '');
   const priceReais = Number(String(form.get('priceReais') ?? '0').replace(',', '.'));
+  const quotaReais = Number(String(form.get('quotaReais') ?? '0').replace(',', '.'));
   const totalSlots = Number(form.get('totalSlots') ?? 1);
-  const productUrl = String(form.get('productUrl') ?? '');
+  const storeLinks = parseLinksField(form.get('storeLinks'));
   const imageUrl = String(form.get('imageUrl') ?? '');
 
   try {
@@ -153,13 +159,18 @@ export async function createGiftAction(_prev: ActionState, form: FormData): Prom
       description,
       kind,
       priceReais,
+      quotaReais,
       totalSlots,
-      productUrl,
+      storeLinks,
       imageUrl,
       emoji,
     });
     revalidatePath('/admin');
-    return { ok: `Presente adicionado: "${gift.title}"` };
+    const extra =
+      gift.kind === 'hybrid'
+        ? ` — ${gift.totalSlots} cotas de R$ ${(gift.priceCents / 100).toLocaleString('pt-BR')}`
+        : '';
+    return { ok: `Presente adicionado: "${gift.title}"${extra}` };
   } catch (e) {
     return { error: (e as Error).message };
   }
@@ -194,4 +205,24 @@ export async function deleteGiftClaimAction(id: number): Promise<void> {
   await requireAdmin();
   await deleteGiftClaimAdmin(id);
   revalidatePath('/admin');
+}
+
+function parseLinksField(raw: FormDataEntryValue | null): StoreLink[] {
+  try {
+    const parsed = JSON.parse(String(raw ?? '[]'));
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+export async function updateGiftLinksAction(id: number, links: StoreLink[]): Promise<ActionState> {
+  await requireAdmin();
+  try {
+    await updateGiftStoreLinks(id, links);
+    revalidatePath('/admin');
+    return { ok: 'Links atualizados!' };
+  } catch (e) {
+    return { error: (e as Error).message };
+  }
 }

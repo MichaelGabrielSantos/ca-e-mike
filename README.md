@@ -16,7 +16,12 @@ Site convite digital desenvolvido em **Next.js 15 (App Router) + React 19 + Type
 - [`app/presentes/page.tsx`](app/presentes/page.tsx): **Lista de Presentes em página separada** (`/presentes`), fora do site principal (sem link no menu, `noindex`). Envie o link só para quem pedir; `/presentes?convite=codigo` já identifica o convidado. Usa `components/sections/Gifts.tsx` + `components/gifts/GiftRegistry.tsx`.
 - [`app/admin/page.tsx`](file:///c:/dev/Ecomforge/ca-e-mike/app/admin/page.tsx): Painel administrativo protegido (`/admin`) com:
   - **Convites individuais personalizados (`/c/codigo`):** mostra o nome da pessoa no Hero, no cartão do Grande Dia, no bilhete de Informações Importantes e no RSVP, além de acompanhar em tempo real quem já respondeu e permitir enviar o link direto pelo WhatsApp.
-  - **Gestão da Lista de Presentes & Chave Pix:** cadastro de presentes bem-humorados em cotas via Pix (com gerador automático de Pix Copia e Cola), produtos com link externo (que travam quando reservados para ninguém comprar repetido) e Pix simbólico de valor livre.
+  - **Gestão da Lista de Presentes & Chave Pix:** três tipos de presente:
+    - **Cotas via Pix** (itens bem-humorados, com Pix Copia e Cola automático);
+    - **Produto por link de loja** — até 6 lojas por produto; trava quando reservado para ninguém comprar repetido;
+    - **Produto caro: Cotas + Lojas** — o convidado ajuda com cotas *ou* compra inteiro. Comprar inteiro só fica disponível enquanto ninguém deu cota; depois da primeira cota, segue só por cotas até completar.
+    - Pix simbólico de valor livre.
+  - **Endereço de entrega:** configurado no admin e mostrado só para quem reservou algo para comprar na loja (não fica público no site).
   - **Métricas de RSVP e exportação para CSV.**
 
 ---

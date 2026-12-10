@@ -19,6 +19,8 @@ export interface Settings {
   pixKey: string;
   pixReceiverName: string;
   pixCity: string;
+  /** Endereço de entrega dos presentes comprados em loja (só é mostrado a quem reservou um produto). */
+  deliveryAddress: string;
 }
 
 export interface Invite {
@@ -54,7 +56,20 @@ export interface Rsvp {
   updatedAt: string;
 }
 
-export type GiftKind = 'quota' | 'product';
+/**
+ * quota   = cota via Pix (sem limite, itens bem-humorados)
+ * product = produto comprado na loja (1+ unidades, vários links de loja)
+ * hybrid  = produto caro: dá para ajudar com cotas OU comprar inteiro pelos links.
+ *           total_slots = nº de cotas, price_cents = valor de cada cota.
+ *           Comprar inteiro só é possível enquanto ninguém deu cota (e vice-versa).
+ */
+export type GiftKind = 'quota' | 'product' | 'hybrid';
+export type ClaimMode = 'quota' | 'full';
+
+export interface StoreLink {
+  label: string;
+  url: string;
+}
 
 export interface GiftItemRecord {
   id: number;
@@ -66,6 +81,9 @@ export interface GiftItemRecord {
   claimedSlots: number;
   availableSlots: number;
   productUrl: string | null;
+  storeLinks: StoreLink[];
+  /** Híbrido: ainda dá para comprar o item inteiro (ninguém deu cota). */
+  fullAvailable: boolean;
   imageUrl: string | null;
   emoji: string | null;
   active: boolean;
@@ -78,6 +96,7 @@ export interface GiftClaimRecord {
   giftId: number | null;
   giftTitle: string | null;
   giftKind: GiftKind | 'symbolic_pix';
+  mode: ClaimMode | null;
   inviteCode: string | null;
   inviteLabel: string | null;
   guestName: string;
@@ -136,6 +155,7 @@ export async function getSettings(): Promise<Settings> {
     pixKey: String(map.pix_key ?? '').trim(),
     pixReceiverName: String(map.pix_receiver_name ?? 'Michael e Camila').trim() || 'Michael e Camila',
     pixCity: String(map.pix_city ?? 'Sao Paulo').trim() || 'Sao Paulo',
+    deliveryAddress: String(map.delivery_address ?? '').trim(),
   };
 }
 
@@ -160,6 +180,9 @@ export async function updateSettings(s: Partial<Settings>): Promise<void> {
   }
   if (s.pixCity !== undefined) {
     await upsert('pix_city', s.pixCity.trim().slice(0, 25) || 'Sao Paulo');
+  }
+  if (s.deliveryAddress !== undefined) {
+    await upsert('delivery_address', s.deliveryAddress.replace(/\r\n/g, '\n').trim().slice(0, 500));
   }
 }
 
@@ -421,18 +444,54 @@ interface GiftRow {
   total_slots: number;
   claimed_slots: number;
   product_url: string | null;
+  store_links: unknown;
   image_url: string | null;
   emoji: string | null;
   active: boolean;
   sort_order: number;
 }
 
+function parseKind(k: string): GiftKind {
+  return k === 'product' || k === 'hybrid' ? k : 'quota';
+}
+
+const MAX_STORE_LINKS = 6;
+
+/** Nome amigável da loja a partir do domínio (ex.: www.magazineluiza.com.br → Magazineluiza). */
+function storeLabelFromUrl(url: string): string {
+  try {
+    const host = new URL(url).hostname.replace(/^www\./, '');
+    const base = host.split('.')[0] ?? host;
+    return base.charAt(0).toUpperCase() + base.slice(1);
+  } catch {
+    return 'Loja';
+  }
+}
+
+/** Valida e limpa a lista de links de loja (só http/https, sem repetidos, até 6). */
+export function sanitizeStoreLinks(raw: unknown): StoreLink[] {
+  if (!Array.isArray(raw)) return [];
+  const out: StoreLink[] = [];
+  const seen = new Set<string>();
+  for (const item of raw) {
+    const url = String((item as StoreLink)?.url ?? '').trim();
+    if (!/^https?:\/\/[^\s]+$/i.test(url) || url.length > 1000 || seen.has(url)) continue;
+    seen.add(url);
+    const label = String((item as StoreLink)?.label ?? '').trim().replace(/\s+/g, ' ').slice(0, 40);
+    out.push({ label: label || storeLabelFromUrl(url), url });
+    if (out.length >= MAX_STORE_LINKS) break;
+  }
+  return out;
+}
+
 function toGiftItem(r: GiftRow, hideQuotaClaims = false): GiftItemRecord {
-  const kind: GiftKind = r.kind === 'product' ? 'product' : 'quota';
+  const kind = parseKind(r.kind);
   const total = Math.max(1, Number(r.total_slots) || 1);
   const rawClaimed = Math.max(0, Number(r.claimed_slots) || 0);
   const claimed = hideQuotaClaims && kind === 'quota' ? 0 : rawClaimed;
   const available = kind === 'quota' ? 99 : Math.max(0, total - rawClaimed);
+  let storeLinks = sanitizeStoreLinks(r.store_links);
+  if (storeLinks.length === 0 && r.product_url) storeLinks = sanitizeStoreLinks([{ label: '', url: r.product_url }]);
 
   return {
     id: r.id,
@@ -443,7 +502,9 @@ function toGiftItem(r: GiftRow, hideQuotaClaims = false): GiftItemRecord {
     totalSlots: total,
     claimedSlots: claimed,
     availableSlots: available,
-    productUrl: r.product_url,
+    productUrl: storeLinks[0]?.url ?? r.product_url,
+    storeLinks,
+    fullAvailable: kind === 'hybrid' && rawClaimed === 0,
     imageUrl: r.image_url ?? null,
     emoji: r.emoji,
     active: Boolean(r.active),
@@ -480,10 +541,15 @@ export interface CreateGiftInput {
   title: string;
   description?: string;
   kind: GiftKind;
-  /** Valor em reais da cota (para quota) ou valor estimado do produto (para product, pode ser 0) */
+  /**
+   * quota: valor de cada cota; product: valor aproximado (pode ser 0);
+   * hybrid: valor TOTAL aproximado do item.
+   */
   priceReais: number;
+  /** hybrid: valor de cada cota (o nº de cotas é calculado: total ÷ cota, arredondado para cima) */
+  quotaReais?: number;
   totalSlots?: number;
-  productUrl?: string;
+  storeLinks?: StoreLink[];
   imageUrl?: string;
   emoji?: string;
 }
@@ -504,23 +570,36 @@ function sanitizeImageInput(raw?: string): string | null {
 export async function createGift(input: CreateGiftInput): Promise<GiftItemRecord> {
   await ensureSchema();
   const description = input.description?.trim().slice(0, 300) || null;
-  const kind: GiftKind = input.kind === 'product' ? 'product' : 'quota';
-  const priceCents = Math.max(0, Math.round((Number(input.priceReais) || 0) * 100));
+  const kind = parseKind(input.kind);
+  const toCents = (reais: unknown) => Math.max(0, Math.round((Number(reais) || 0) * 100));
+
+  let priceCents = toCents(input.priceReais);
+  let totalSlots = Math.min(200, Math.max(1, Math.floor(Number(input.totalSlots) || 1)));
+
   if (kind === 'quota' && priceCents < 100) {
     throw new Error('Para presente em cotas via Pix, informe o valor de cada cota (ex.: 50).');
   }
-  const totalSlots = Math.min(200, Math.max(1, Math.floor(Number(input.totalSlots) || 1)));
-  let productUrl: string | null = null;
-  if (kind === 'product' && input.productUrl?.trim()) {
-    const rawUrl = input.productUrl.trim();
-    if (!/^https?:\/\//i.test(rawUrl)) throw new Error('O link do produto deve começar com https://');
-    productUrl = rawUrl.slice(0, 500);
+  if (kind === 'hybrid') {
+    const totalCents = priceCents;
+    const quotaCents = toCents(input.quotaReais);
+    if (totalCents < 100) throw new Error('Informe o valor total aproximado do presente (ex.: 2000).');
+    if (quotaCents < 100) throw new Error('Informe o valor de cada cota (ex.: 100).');
+    if (quotaCents > totalCents) throw new Error('A cota não pode ser maior que o valor total.');
+    totalSlots = Math.ceil(totalCents / quotaCents);
+    if (totalSlots > 200) throw new Error('Cotas demais: aumente o valor de cada cota (máximo de 200 cotas).');
+    priceCents = quotaCents;
   }
+
+  const storeLinks = kind === 'quota' ? [] : sanitizeStoreLinks(input.storeLinks);
+  if (kind !== 'quota' && storeLinks.length === 0) {
+    throw new Error('Adicione pelo menos um link de loja (começando com https://).');
+  }
+  const productUrl = storeLinks[0]?.url ?? null;
 
   let imageUrl = sanitizeImageInput(input.imageUrl);
   let autoTitle: string | null = null;
 
-  // Se for produto com link e nenhuma foto manual foi enviada, extrai automaticamente da página da loja!
+  // Sem foto manual: tenta extrair foto/título da página da primeira loja
   if (productUrl && (!imageUrl || input.title.trim().length < 3)) {
     const scraped = await scrapeProductPreview(productUrl);
     if (!imageUrl && scraped.imageUrl) imageUrl = scraped.imageUrl.slice(0, 1000);
@@ -530,14 +609,31 @@ export async function createGift(input: CreateGiftInput): Promise<GiftItemRecord
   const finalTitle = (input.title.trim() || autoTitle || '').replace(/\s+/g, ' ').slice(0, 120);
   if (finalTitle.length < 3) throw new Error('Informe um título para o presente.');
 
-  const emoji = input.emoji?.trim().slice(0, 8) || (kind === 'product' ? '🎁' : '✨');
+  const emoji = input.emoji?.trim().slice(0, 8) || (kind === 'quota' ? '✨' : '🎁');
+  const linksJson = JSON.stringify(storeLinks);
 
   const rows = (await sql()`
-    INSERT INTO gifts (title, description, kind, price_cents, total_slots, product_url, image_url, emoji)
-    VALUES (${finalTitle}, ${description}, ${kind}, ${priceCents}, ${totalSlots}, ${productUrl}, ${imageUrl}, ${emoji})
+    INSERT INTO gifts (title, description, kind, price_cents, total_slots, product_url, store_links, image_url, emoji)
+    VALUES (${finalTitle}, ${description}, ${kind}, ${priceCents}, ${totalSlots}, ${productUrl}, ${linksJson}::jsonb, ${imageUrl}, ${emoji})
     RETURNING *, 0 AS claimed_slots
   `) as GiftRow[];
   return toGiftItem(rows[0]);
+}
+
+/** Troca a lista de links de loja de um presente já cadastrado. */
+export async function updateGiftStoreLinks(id: number, links: StoreLink[]): Promise<void> {
+  if (!Number.isInteger(id) || id <= 0) return;
+  await ensureSchema();
+  const clean = sanitizeStoreLinks(links);
+  const rows = (await sql()`SELECT kind FROM gifts WHERE id = ${id}`) as { kind: string }[];
+  if (!rows[0]) throw new Error('Presente não encontrado.');
+  if (parseKind(rows[0].kind) !== 'quota' && clean.length === 0) {
+    throw new Error('Deixe pelo menos um link de loja.');
+  }
+  await sql()`
+    UPDATE gifts SET store_links = ${JSON.stringify(clean)}::jsonb, product_url = ${clean[0]?.url ?? null}
+    WHERE id = ${id}
+  `;
 }
 
 export async function deleteGift(id: number): Promise<void> {
@@ -583,12 +679,22 @@ export async function resolveGuestIdentity(opts: {
 export const MAX_QUOTA_QTY = 20;
 
 export type ClaimGiftResult =
-  | { ok: true; claimToken: string; giftId: number | null; quantity: number; amountCents: number }
+  | {
+      ok: true;
+      claimToken: string;
+      giftId: number | null;
+      quantity: number;
+      amountCents: number;
+      /** Reservou algo para comprar na loja: a tela mostra o endereço de entrega. */
+      needsAddress: boolean;
+    }
   | { ok: false; status: number; error: string };
 
 export async function claimGift(params: {
   giftId: number | null; // null = Pix simbólico livre
   quantity?: number;
+  /** Só para presentes híbridos: ajudar com cotas ou comprar o item inteiro */
+  mode?: ClaimMode;
   symbolicAmountReais?: number;
   note?: string;
   inviteCode?: string;
@@ -620,7 +726,7 @@ export async function claimGift(params: {
       INSERT INTO gift_claims (claim_token, gift_id, invite_code, guest_name, quantity, amount_cents, note)
       VALUES (${claimToken}, NULL, ${identity.inviteCode}, ${identity.guestName}, 1, ${cents}, ${note})
     `;
-    return { ok: true, claimToken, giftId: null, quantity: 1, amountCents: cents };
+    return { ok: true, claimToken, giftId: null, quantity: 1, amountCents: cents, needsAddress: false };
   }
 
   // Caso 2: cota(s) via Pix ou reserva de produto
@@ -629,33 +735,54 @@ export async function claimGift(params: {
     return { ok: false, status: 400, error: 'Presente inválido.' };
   }
 
-  const giftRows = (await sql()`SELECT kind, active FROM gifts WHERE id = ${giftId}`) as { kind: string; active: boolean }[];
+  const giftRows = (await sql()`SELECT kind, active, price_cents, total_slots FROM gifts WHERE id = ${giftId}`) as {
+    kind: string;
+    active: boolean;
+    price_cents: number;
+    total_slots: number;
+  }[];
   const gift = giftRows[0];
   if (!gift || !gift.active) {
     return { ok: false, status: 404, error: 'Esse presente não está mais disponível na lista.' };
   }
+  const kind = parseKind(gift.kind);
+  const totalSlots = Math.max(1, Number(gift.total_slots) || 1);
+  const unitCents = Math.max(0, Number(gift.price_cents) || 0);
 
-  // Produto é sempre 1 unidade por reserva; cota aceita até 20 (mesmo limite da tela)
-  const qty = gift.kind === 'product' ? 1 : Math.min(MAX_QUOTA_QTY, Math.max(1, Math.floor(Number(params.quantity) || 1)));
+  // Regras por tipo:
+  // - quota: sem limite, até 20 cotas por registro
+  // - product: 1 unidade por reserva, até acabar as unidades
+  // - hybrid 'quota': cotas até completar o total; 'full': só se ninguém deu cota ainda (ocupa todas)
+  const mode: ClaimMode | null = kind === 'hybrid' ? (params.mode === 'full' ? 'full' : 'quota') : null;
+  const askedQty = Math.min(MAX_QUOTA_QTY, Math.max(1, Math.floor(Number(params.quantity) || 1)));
+  const qty = kind === 'product' ? 1 : mode === 'full' ? totalSlots : askedQty;
+  const amountCents = kind === 'product' ? unitCents : mode === 'full' ? 0 : unitCents * qty;
+  const needsAddress = kind === 'product' || mode === 'full';
+  const rule = kind === 'quota' ? 'free' : mode === 'full' ? 'empty' : 'fits';
 
   const insertClaim = (q: ReturnType<typeof sql>) => q`
-    INSERT INTO gift_claims (claim_token, gift_id, invite_code, guest_name, quantity, amount_cents, note)
-    SELECT ${claimToken}, g.id, ${identity.inviteCode}, ${identity.guestName}, ${qty}, g.price_cents * ${qty}, ${note}
+    INSERT INTO gift_claims (claim_token, gift_id, invite_code, guest_name, quantity, amount_cents, note, mode)
+    SELECT ${claimToken}, g.id, ${identity.inviteCode}, ${identity.guestName}, ${qty}, ${amountCents}, ${note}, ${mode}
     FROM gifts g
+    CROSS JOIN LATERAL (
+      SELECT COALESCE(SUM(c.quantity), 0)::int AS used FROM gift_claims c WHERE c.gift_id = g.id
+    ) u
     WHERE g.id = ${giftId}
       AND g.active = true
+      AND g.kind = ${kind}
       AND (
-        g.kind = 'quota'
-        OR COALESCE((SELECT SUM(c.quantity)::int FROM gift_claims c WHERE c.gift_id = g.id), 0) + ${qty} <= g.total_slots
+        ${rule} = 'free'
+        OR (${rule} = 'empty' AND u.used = 0)
+        OR (${rule} = 'fits' AND u.used + ${qty} <= g.total_slots)
       )
-    RETURNING id, amount_cents
+    RETURNING id
   `;
 
-  let inserted: { id: number; amount_cents: number }[] = [];
-  if (gift.kind === 'quota') {
+  let inserted: { id: number }[] = [];
+  if (rule === 'free') {
     inserted = (await insertClaim(sql())) as typeof inserted;
   } else {
-    // Produto: transação SERIALIZABLE impede que dois cliques simultâneos reservem o mesmo item.
+    // Transação SERIALIZABLE: dois cliques simultâneos não reservam a mesma coisa.
     // Em conflito o Postgres aborta uma delas (40001) e tentamos de novo, já vendo a reserva da outra.
     for (let attempt = 0; attempt < 4; attempt++) {
       try {
@@ -671,20 +798,16 @@ export async function claimGift(params: {
   }
 
   if (!inserted[0]) {
-    return {
-      ok: false,
-      status: 409,
-      error: 'Ops! Alguém acabou de escolher esse presente. Dá uma olhada nas outras sugestões 🙂',
-    };
+    const error =
+      mode === 'full'
+        ? 'Alguém já começou a dar cotas para esse presente, então ele não pode mais ser comprado inteiro. Você ainda pode ajudar com cotas 🙂'
+        : mode === 'quota'
+          ? 'Não há mais essa quantidade de cotas disponível (ou alguém já vai comprar o presente inteiro). Atualizamos a lista pra você.'
+          : 'Ops! Alguém acabou de escolher esse presente. Dá uma olhada nas outras sugestões 🙂';
+    return { ok: false, status: 409, error };
   }
 
-  return {
-    ok: true,
-    claimToken,
-    giftId,
-    quantity: qty,
-    amountCents: Number(inserted[0].amount_cents) || 0,
-  };
+  return { ok: true, claimToken, giftId, quantity: qty, amountCents, needsAddress };
 }
 
 /** Lista as reservas feitas pelo próprio convidado (por tokens salvos ou pelo código do convite dele). */
@@ -696,7 +819,8 @@ export async function listOwnClaims(opts: { inviteCode?: string; claimTokens?: s
   if (!code && tokens.length === 0) return [];
 
   const rows = (await sql()`
-    SELECT c.claim_token, c.gift_id, c.quantity, c.amount_cents, c.created_at, g.title AS gift_title
+    SELECT c.claim_token, c.gift_id, c.quantity, c.amount_cents, c.created_at, c.mode, g.kind AS gift_kind,
+           g.title AS gift_title
     FROM gift_claims c
     LEFT JOIN gifts g ON g.id = c.gift_id
     WHERE (${code}::text IS NOT NULL AND c.invite_code = ${code})
@@ -708,6 +832,8 @@ export async function listOwnClaims(opts: { inviteCode?: string; claimTokens?: s
     quantity: number;
     amount_cents: number;
     created_at: string | Date;
+    mode: string | null;
+    gift_kind: string | null;
     gift_title: string | null;
   }[];
 
@@ -715,6 +841,9 @@ export async function listOwnClaims(opts: { inviteCode?: string; claimTokens?: s
     claimToken: r.claim_token,
     giftId: r.gift_id,
     giftTitle: r.gift_title ?? 'Mimo / Pix simbólico',
+    mode: (r.mode === 'full' || r.mode === 'quota' ? r.mode : null) as ClaimMode | null,
+    /** Reserva de algo a comprar na loja (precisa do endereço de entrega) */
+    needsAddress: r.gift_kind === 'product' || r.mode === 'full',
     quantity: r.quantity,
     amountCents: r.amount_cents,
     createdAt: iso(r.created_at),
@@ -743,6 +872,7 @@ export async function listGiftClaimsAdmin(): Promise<GiftClaimRecord[]> {
       c.quantity,
       c.amount_cents,
       c.note,
+      c.mode,
       c.created_at
     FROM gift_claims c
     LEFT JOIN gifts g ON g.id = c.gift_id
@@ -760,6 +890,7 @@ export async function listGiftClaimsAdmin(): Promise<GiftClaimRecord[]> {
     quantity: number;
     amount_cents: number;
     note: string | null;
+    mode: string | null;
     created_at: string | Date;
   }[];
 
@@ -768,7 +899,8 @@ export async function listGiftClaimsAdmin(): Promise<GiftClaimRecord[]> {
     claimToken: r.claim_token,
     giftId: r.gift_id,
     giftTitle: r.gift_title,
-    giftKind: r.gift_id === null ? 'symbolic_pix' : r.gift_kind === 'product' ? 'product' : 'quota',
+    giftKind: r.gift_id === null ? 'symbolic_pix' : parseKind(r.gift_kind ?? 'quota'),
+    mode: r.mode === 'full' || r.mode === 'quota' ? r.mode : null,
     inviteCode: r.invite_code,
     inviteLabel: r.invite_label,
     guestName: r.guest_name,

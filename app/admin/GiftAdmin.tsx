@@ -9,7 +9,12 @@ import {
   deleteGiftClaimAction,
   seedSampleGiftAction,
   toggleGiftAction,
+  updateGiftLinksAction,
 } from './actions';
+import { StoreLinksEditor, filledLinks, type EditableLink } from './StoreLinksEditor';
+
+type Kind = 'quota' | 'product' | 'hybrid';
+const EMPTY_LINKS: EditableLink[] = [{ label: '', url: '' }];
 
 function formatCents(cents: number): string {
   const reais = cents / 100;
@@ -44,9 +49,10 @@ export function GiftAdminManager({
 }) {
   const [state, action, pending] = useActionState(createGiftAction, undefined);
   const formRef = useRef<HTMLFormElement>(null);
-  const [kind, setKind] = useState<'quota' | 'product'>('quota');
+  const [kind, setKind] = useState<Kind>('quota');
   const [title, setTitle] = useState('');
-  const [productUrl, setProductUrl] = useState('');
+  const [links, setLinks] = useState<EditableLink[]>(EMPTY_LINKS);
+  const [quotaPrice, setQuotaPrice] = useState('100');
   const [imageUrl, setImageUrl] = useState('');
   const [fetchingPreview, setFetchingPreview] = useState(false);
   const [slots, setSlots] = useState('1');
@@ -57,19 +63,20 @@ export function GiftAdminManager({
     if (state?.ok) {
       formRef.current?.reset();
       setTitle('');
-      setProductUrl('');
+      setLinks(EMPTY_LINKS);
       setImageUrl('');
       if (kind === 'quota') {
         setPrice('50');
       } else {
         setSlots('1');
         setPrice('');
+        setQuotaPrice('100');
       }
     }
   }, [state, kind]);
 
-  async function handleProductUrlBlur() {
-    const clean = productUrl.trim();
+  async function handleProductUrlBlur(firstUrl?: string) {
+    const clean = (firstUrl ?? links[0]?.url ?? '').trim();
     if (!/^https?:\/\//i.test(clean) || imageUrl) return;
     setFetchingPreview(true);
     try {
@@ -152,38 +159,49 @@ export function GiftAdminManager({
           >
             🎁 Produto por Link de Loja
           </button>
+          <button
+            type="button"
+            onClick={() => {
+              setKind('hybrid');
+              setPrice('');
+              setQuotaPrice('100');
+            }}
+            className={`rounded-full px-4 py-2 transition-colors ${
+              kind === 'hybrid' ? 'bg-cream text-ink shadow-xs' : 'text-ink/60 hover:text-ink'
+            }`}
+          >
+            🧩 Produto caro: Cotas + Lojas
+          </button>
         </div>
+        {kind === 'hybrid' && (
+          <p className="mt-2 text-xs text-ink/60">
+            O convidado pode ajudar com cotas via Pix <strong>ou</strong> comprar o item inteiro em uma das lojas.
+            Para não repetir: comprar inteiro só fica disponível enquanto ninguém deu cota; depois da primeira cota,
+            o item segue só por cotas até completar.
+          </p>
+        )}
 
         <form ref={formRef} action={action} className="mt-4 space-y-4">
           <input type="hidden" name="kind" value={kind} />
           <input type="hidden" name="imageUrl" value={imageUrl} />
 
-          {kind === 'product' && (
+          <input type="hidden" name="storeLinks" value={JSON.stringify(filledLinks(links))} />
+          {kind !== 'quota' && (
             <div>
-              <label htmlFor="g-url" className="field-label text-xs">
-                1. Cole o link do produto na loja (puxamos a foto e o título sozinhos!)
-              </label>
-              <div className="flex gap-2">
-                <input
-                  id="g-url"
-                  name="productUrl"
-                  type="url"
-                  required
-                  value={productUrl}
-                  onChange={(e) => setProductUrl(e.target.value)}
-                  onBlur={handleProductUrlBlur}
-                  placeholder="https://www.amazon.com.br/..."
-                  className="field py-2.5 text-sm"
-                />
+              <div className="flex flex-wrap items-baseline justify-between gap-2">
+                <span className="field-label text-xs">
+                  1. Links do produto nas lojas (o primeiro é usado para puxar foto e título)
+                </span>
                 <button
                   type="button"
-                  onClick={handleProductUrlBlur}
-                  disabled={fetchingPreview || !productUrl}
-                  className="btn-ghost min-h-10 shrink-0 px-4 text-xs"
+                  onClick={() => handleProductUrlBlur()}
+                  disabled={fetchingPreview || !links[0]?.url}
+                  className="btn-ghost min-h-9 shrink-0 px-3 text-xs"
                 >
                   {fetchingPreview ? 'Buscando foto...' : 'Puxar foto'}
                 </button>
               </div>
+              <StoreLinksEditor links={links} onChange={setLinks} onUrlBlur={(u) => handleProductUrlBlur(u)} />
             </div>
           )}
 
@@ -287,6 +305,14 @@ export function GiftAdminManager({
                 {pending ? 'Adicionando...' : 'Adicionar presente em cota'}
               </button>
             </div>
+          ) : kind === 'hybrid' ? (
+            <HybridPriceFields
+              total={price}
+              quota={quotaPrice}
+              onTotal={setPrice}
+              onQuota={setQuotaPrice}
+              pending={pending}
+            />
           ) : (
             <div className="flex flex-wrap items-end justify-between gap-3 pt-1">
               <div className="flex gap-3">
@@ -354,13 +380,16 @@ export function GiftAdminManager({
                       <span className="rounded-full bg-paper px-2.5 py-0.5 text-xs font-semibold text-ink/70">
                         {g.kind === 'quota'
                           ? `Cota: ${formatCents(g.priceCents)} (${g.claimedSlots} recebida${g.claimedSlots !== 1 ? 's' : ''})`
-                          : `${g.claimedSlots}/${g.totalSlots} reservado`}
+                          : g.kind === 'hybrid'
+                            ? hybridAdminBadge(g, claims)
+                            : `${g.claimedSlots}/${g.totalSlots} reservado`}
                       </span>
                       {!g.active && (
                         <span className="rounded-full bg-ink/10 px-2 py-0.5 text-xs text-ink/55">oculto</span>
                       )}
                     </p>
                     {g.description && <p className="truncate text-xs text-ink/55">{g.description}</p>}
+                    {g.kind !== 'quota' && <GiftLinksInline giftId={g.id} links={g.storeLinks} />}
                   </div>
                 </div>
                 <div className="flex items-center gap-2">
@@ -420,9 +449,11 @@ export function GiftAdminManager({
                   <p className="mt-0.5 text-sm text-wine">
                     {c.giftKind === 'symbolic_pix'
                       ? '☕ Pix simbólico livre'
-                      : c.giftKind === 'quota'
+                      : c.giftKind === 'quota' || (c.giftKind === 'hybrid' && c.mode !== 'full')
                         ? `✨ ${c.quantity} cota${c.quantity > 1 ? 's' : ''} — ${c.giftTitle}`
-                        : `🎁 Produto reservado — ${c.giftTitle}`}
+                        : c.giftKind === 'hybrid'
+                          ? `🧩 Vai comprar inteiro na loja — ${c.giftTitle}`
+                          : `🎁 Produto reservado — ${c.giftTitle}`}
                     {c.amountCents > 0 && (
                       <strong className="ml-1.5 text-ink">({formatCents(c.amountCents)})</strong>
                     )}
@@ -447,6 +478,139 @@ export function GiftAdminManager({
             ))}
           </ul>
         )}
+      </div>
+    </div>
+  );
+}
+
+function hybridAdminBadge(g: GiftItemRecord, claims: GiftClaimRecord[]): string {
+  const full = claims.some((c) => c.giftId === g.id && c.mode === 'full');
+  if (full) return 'Comprado inteiro na loja';
+  return `${g.claimedSlots}/${g.totalSlots} cotas de ${formatCents(g.priceCents)}`;
+}
+
+function HybridPriceFields({
+  total,
+  quota,
+  onTotal,
+  onQuota,
+  pending,
+}: {
+  total: string;
+  quota: string;
+  onTotal: (v: string) => void;
+  onQuota: (v: string) => void;
+  pending: boolean;
+}) {
+  const t = Number(total.replace(',', '.'));
+  const q = Number(quota.replace(',', '.'));
+  const count = t > 0 && q > 0 ? Math.ceil(t / q) : 0;
+  return (
+    <div className="flex flex-wrap items-end justify-between gap-3 pt-1">
+      <div className="flex flex-wrap gap-3">
+        <div className="w-40">
+          <label htmlFor="g-htotal" className="field-label text-xs">
+            Valor total aprox. (R$)
+          </label>
+          <input
+            id="g-htotal"
+            name="priceReais"
+            type="number"
+            min={1}
+            step="any"
+            required
+            value={total}
+            onChange={(e) => onTotal(e.target.value)}
+            placeholder="Ex.: 2000"
+            className="field py-2.5 text-sm"
+          />
+        </div>
+        <div className="w-36">
+          <label htmlFor="g-hquota" className="field-label text-xs">
+            Valor da cota (R$)
+          </label>
+          <input
+            id="g-hquota"
+            name="quotaReais"
+            type="number"
+            min={1}
+            step="any"
+            required
+            value={quota}
+            onChange={(e) => onQuota(e.target.value)}
+            className="field py-2.5 text-sm"
+          />
+        </div>
+        {count > 0 && (
+          <p className="self-center text-xs text-ink/60">
+            = <strong className="text-ink">{count} cotas</strong>
+            {count * q !== t && ` (somam ${formatCents(Math.round(count * q * 100))})`}
+          </p>
+        )}
+      </div>
+      <button className="btn-primary min-h-[2.85rem] px-6 text-sm" disabled={pending}>
+        {pending ? 'Salvando...' : 'Adicionar presente com cotas + lojas'}
+      </button>
+    </div>
+  );
+}
+
+/** Mostra as lojas de um presente já cadastrado e permite editar os links. */
+function GiftLinksInline({ giftId, links }: { giftId: number; links: { label: string; url: string }[] }) {
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState<EditableLink[]>(links.length ? links : EMPTY_LINKS);
+  const [msg, setMsg] = useState<string | null>(null);
+  const [saving, startSave] = useTransition();
+
+  if (!editing) {
+    return (
+      <p className="mt-0.5 flex flex-wrap items-center gap-x-2 text-xs text-ink/55">
+        {links.length === 0 ? (
+          <span>Sem link de loja</span>
+        ) : (
+          links.map((l) => (
+            <a key={l.url} href={l.url} target="_blank" rel="noopener noreferrer" className="underline hover:text-brick">
+              {l.label}
+            </a>
+          ))
+        )}
+        <button
+          type="button"
+          onClick={() => {
+            setDraft(links.length ? links : EMPTY_LINKS);
+            setMsg(null);
+            setEditing(true);
+          }}
+          className="font-semibold text-brick"
+        >
+          editar lojas
+        </button>
+      </p>
+    );
+  }
+
+  return (
+    <div className="mt-2 w-full max-w-xl space-y-2">
+      <StoreLinksEditor links={draft} onChange={setDraft} />
+      <div className="flex items-center gap-2">
+        <button
+          type="button"
+          disabled={saving}
+          onClick={() =>
+            startSave(async () => {
+              const res = await updateGiftLinksAction(giftId, filledLinks(draft));
+              if (res?.error) setMsg(res.error);
+              else setEditing(false);
+            })
+          }
+          className="btn-primary min-h-9 px-4 text-xs"
+        >
+          {saving ? 'Salvando...' : 'Salvar lojas'}
+        </button>
+        <button type="button" onClick={() => setEditing(false)} className="text-xs text-ink/55 underline">
+          cancelar
+        </button>
+        {msg && <span className="text-xs text-wine">{msg}</span>}
       </div>
     </div>
   );

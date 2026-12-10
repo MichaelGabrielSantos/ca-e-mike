@@ -31,10 +31,12 @@ export async function GET(req: Request) {
           }
         : null,
       myClaims,
+      // Endereço só para quem tem reserva de produto neste aparelho/convite (não fica público)
+      deliveryAddress: myClaims.some((c) => c.needsAddress) ? settings.deliveryAddress || null : null,
     });
   } catch (err) {
     if (err instanceof DbNotConfiguredError) {
-      return NextResponse.json({ gifts: [], pix: null, myClaims: [], unavailable: true });
+      return NextResponse.json({ gifts: [], pix: null, myClaims: [], deliveryAddress: null, unavailable: true });
     }
     console.error('[gifts GET]', err);
     return NextResponse.json({ error: 'Erro ao carregar a lista.' }, { status: 500 });
@@ -49,6 +51,7 @@ export async function POST(req: Request) {
     let body: {
       giftId?: number | null;
       quantity?: number;
+      mode?: string;
       symbolicAmountReais?: number;
       note?: string;
       inviteCode?: string;
@@ -72,6 +75,7 @@ export async function POST(req: Request) {
     const result = await claimGift({
       giftId: body.giftId ?? null,
       quantity: body.quantity,
+      mode: body.mode === 'full' ? 'full' : body.mode === 'quota' ? 'quota' : undefined,
       symbolicAmountReais: body.symbolicAmountReais,
       note: body.note,
       inviteCode: body.inviteCode,
@@ -83,7 +87,8 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: result.error }, { status: result.status });
     }
 
-    return NextResponse.json(result);
+    const deliveryAddress = result.needsAddress ? (await getSettings()).deliveryAddress || null : null;
+    return NextResponse.json({ ...result, deliveryAddress });
   } catch (err) {
     if (err instanceof DbNotConfiguredError) {
       return NextResponse.json(

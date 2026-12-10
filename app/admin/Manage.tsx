@@ -91,6 +91,22 @@ export function SettingsForm({ settings }: { settings: Settings }) {
         </div>
       </div>
 
+      <hr className="my-5 border-dashed border-ink/15" />
+
+      <h3 className="font-serif text-xl text-ink">Endereço de entrega dos presentes</h3>
+      <p className="mt-0.5 text-xs text-ink/60">
+        Para quem comprar um produto na loja. Por segurança, só aparece para quem marcou um produto na lista
+        (não fica visível para qualquer visitante).
+      </p>
+      <textarea
+        id="deliveryAddress"
+        name="deliveryAddress"
+        defaultValue={settings.deliveryAddress}
+        rows={4}
+        maxLength={500}
+        placeholder={'Nome do destinatário\nRua, número, complemento\nBairro — Cidade/UF\nCEP 00000-000'}
+        className="field mt-3 py-2.5 text-sm"
+      />
       {state?.error && <p className="field-error">{state.error}</p>}
       {state?.ok && <p className="mt-3 text-sm font-medium text-emerald-800">{state.ok}</p>}
       <button className="btn-primary mt-5 min-h-11 w-full px-5 text-sm" disabled={pending}>

@@ -83,6 +83,10 @@ async function createSchema(): Promise<void> {
     created_at      timestamptz NOT NULL DEFAULT now()
   )`;
   await q`ALTER TABLE gifts ADD COLUMN IF NOT EXISTS image_url text`;
+  // Vários links de loja por presente: [{ label, url }]. Itens antigos herdam o product_url.
+  await q`ALTER TABLE gifts ADD COLUMN IF NOT EXISTS store_links jsonb NOT NULL DEFAULT '[]'::jsonb`;
+  await q`UPDATE gifts SET store_links = jsonb_build_array(jsonb_build_object('label', '', 'url', product_url))
+          WHERE product_url IS NOT NULL AND store_links = '[]'::jsonb`;
 
   await q`CREATE TABLE IF NOT EXISTS gift_claims (
     id              serial PRIMARY KEY,
@@ -95,6 +99,8 @@ async function createSchema(): Promise<void> {
     note            text,
     created_at      timestamptz NOT NULL DEFAULT now()
   )`;
+  // Em presentes híbridos: 'quota' (ajudou com cotas) ou 'full' (vai comprar o item inteiro)
+  await q`ALTER TABLE gift_claims ADD COLUMN IF NOT EXISTS mode text`;
   await q`CREATE INDEX IF NOT EXISTS gift_claims_gift_idx ON gift_claims (gift_id)`;
   await q`CREATE INDEX IF NOT EXISTS gift_claims_invite_idx ON gift_claims (invite_code)`;
 
@@ -111,7 +117,8 @@ async function createSchema(): Promise<void> {
     ('rsvp_open', '1'),
     ('pix_key', ''),
     ('pix_receiver_name', 'Michael e Camila'),
-    ('pix_city', 'Sao Paulo')
+    ('pix_city', 'Sao Paulo'),
+    ('delivery_address', '')
     ON CONFLICT (key) DO NOTHING`;
 }
 

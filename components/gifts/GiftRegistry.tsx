@@ -5,16 +5,23 @@ import { CLAIM_TOKENS_KEY, safeLocal, useGuest, type PublicPixInfo } from '@/com
 import { buildPixCopyPaste } from '@/lib/pix';
 import { formatBRL } from '@/lib/rsvp';
 
+interface StoreLink {
+  label: string;
+  url: string;
+}
+
 interface PublicGift {
   id: number;
   title: string;
   description: string | null;
-  kind: 'quota' | 'product';
+  kind: 'quota' | 'product' | 'hybrid';
   priceCents: number;
   totalSlots: number;
   claimedSlots: number;
   availableSlots: number;
   productUrl: string | null;
+  storeLinks: StoreLink[];
+  fullAvailable: boolean;
   imageUrl: string | null;
   emoji: string | null;
 }
@@ -26,6 +33,8 @@ interface OwnClaim {
   quantity: number;
   amountCents: number;
   createdAt: string;
+  mode: 'quota' | 'full' | null;
+  needsAddress: boolean;
 }
 
 function readStoredClaimTokens(): string[] {
@@ -75,6 +84,11 @@ export function GiftRegistry({
   const [gifts, setGifts] = useState<PublicGift[]>([]);
   const [pix, setPix] = useState<PublicPixInfo | null>(contextPix);
   const [myClaims, setMyClaims] = useState<OwnClaim[]>([]);
+  const [deliveryAddress, setDeliveryAddress] = useState<string | null>(null);
+  /** Presente híbrido aberto: ajudar com cotas ou comprar inteiro */
+  const [hybridMode, setHybridMode] = useState<'quota' | 'full'>('quota');
+  /** Mostra o endereço em destaque logo após reservar algo para comprar na loja */
+  const [justReservedTitle, setJustReservedTitle] = useState<string | null>(null);
 
   const [activeId, setActiveId] = useState<number | 'symbolic' | null>(null);
   const [qty, setQty] = useState(1);
@@ -110,6 +124,8 @@ export function GiftRegistry({
         setGifts(data.gifts ?? []);
         if (data.pix) setPix(data.pix);
         setMyClaims(data.myClaims ?? []);
+        // não apaga o endereço recebido logo após reservar (o GET pode ainda não ver a reserva neste aparelho)
+        setDeliveryAddress((prev) => data.deliveryAddress ?? prev);
         setLoadError(false);
       } else {
         setLoadError(true);
@@ -145,12 +161,15 @@ export function GiftRegistry({
       return;
     }
     setActiveId(target);
+    setJustReservedTitle(null);
+    const g = typeof target === 'number' ? gifts.find((x) => x.id === target) : null;
+    setHybridMode(g?.kind === 'hybrid' && g.fullAvailable ? 'full' : 'quota');
     setQty(1);
     setSymbolicValue('');
     setNote('');
   }
 
-  async function submitClaim(gift: PublicGift | null) {
+  async function submitClaim(gift: PublicGift | null, mode?: 'quota' | 'full') {
     setFeedback(null);
     const chosenName = (guestDisplayName || manualName).trim();
     if (chosenName.length < 2) {
@@ -166,7 +185,8 @@ export function GiftRegistry({
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({
           giftId: gift ? gift.id : null,
-          quantity: gift ? (gift.kind === 'quota' ? qty : 1) : 1,
+          quantity: gift && gift.kind !== 'product' && mode !== 'full' ? qty : 1,
+          mode: gift?.kind === 'hybrid' ? mode : undefined,
           symbolicAmountReais: gift === null && Number.isFinite(parsedSymbolic) ? parsedSymbolic : undefined,
           note: note.trim() || undefined,
           inviteCode: invite?.code,
@@ -184,10 +204,19 @@ export function GiftRegistry({
       setActiveId(null);
       setNote('');
       setSymbolicValue('');
-      setFeedback({
-        type: 'ok',
-        text: `Muito obrigado pelo carinho, ${chosenName}! ♥`,
-      });
+      if (data.needsAddress && gift) {
+        setDeliveryAddress(data.deliveryAddress ?? null);
+        setJustReservedTitle(gift.title);
+        setFeedback({
+          type: 'ok',
+          text: `Prontinho, ${chosenName}! "${gift.title}" ficou marcado no seu nome e já aparece como escolhido para os outros. ♥`,
+        });
+      } else {
+        setFeedback({
+          type: 'ok',
+          text: `Muito obrigado pelo carinho, ${chosenName}! ♥`,
+        });
+      }
       await fetchGifts();
     } catch {
       setFeedback({ type: 'err', text: 'Erro de conexão. Confira a internet e tente novamente.' });
@@ -261,6 +290,15 @@ export function GiftRegistry({
               </div>
             )}
 
+            {justReservedTitle && (
+              <AddressBox
+                address={deliveryAddress}
+                highlight
+                copiedLabel={copiedLabel}
+                onCopy={copyText}
+              />
+            )}
+
             {!loaded || (loading && gifts.length === 0) ? (
               <p className="font-hand py-6 text-center text-2xl text-ink/55">carregando sugestões...</p>
             ) : loadError && gifts.length === 0 ? (
@@ -282,7 +320,7 @@ export function GiftRegistry({
               <div className="space-y-3">
                 {/* Lista compacta e discreta de sugestões (miniaturas pequenas, sem vitrine comercial) */}
                 {gifts.map((g) => {
-                  const soldOut = g.kind === 'product' && g.availableSlots <= 0;
+                  const soldOut = g.kind !== 'quota' && g.availableSlots <= 0;
                   const isOpen = activeId === g.id && !soldOut;
                   const unitCents = g.priceCents;
 
@@ -322,7 +360,14 @@ export function GiftRegistry({
                             <p className="mt-1 text-xs font-medium text-ink/65">
                               {g.kind === 'quota'
                                 ? `Sugestão via Pix · ${formatCents(unitCents)}`
-                                : `Valor aprox. ${formatCents(unitCents)}`}
+                                : g.kind === 'hybrid'
+                                  ? `Valor aprox. ${formatCents(unitCents * g.totalSlots)} · cotas de ${formatCents(unitCents)}`
+                                  : `Valor aprox. ${formatCents(unitCents)}`}
+                            </p>
+                          )}
+                          {g.kind === 'hybrid' && !soldOut && g.claimedSlots > 0 && (
+                            <p className="mt-0.5 text-xs text-ink/55">
+                              Faltam {g.availableSlots} de {g.totalSlots} cotas
                             </p>
                           )}
                           {soldOut && (
@@ -355,7 +400,34 @@ export function GiftRegistry({
                             </div>
                           )}
 
-                          {g.kind === 'quota' ? (
+                          {g.kind === 'hybrid' && (
+                            g.fullAvailable ? (
+                              <div className="inline-flex w-full rounded-full bg-ink/5 p-1 text-xs font-semibold">
+                                {(['full', 'quota'] as const).map((m) => (
+                                  <button
+                                    key={m}
+                                    type="button"
+                                    onClick={() => {
+                                      setHybridMode(m);
+                                      setQty(1);
+                                    }}
+                                    className={`flex-1 rounded-full px-3 py-2 transition-colors ${
+                                      hybridMode === m ? 'bg-cream text-ink shadow-xs' : 'text-ink/60'
+                                    }`}
+                                  >
+                                    {m === 'full' ? 'Comprar o presente inteiro' : 'Ajudar com cotas via Pix'}
+                                  </button>
+                                ))}
+                              </div>
+                            ) : (
+                              <p className="text-xs leading-relaxed text-ink-soft">
+                                Já tem gente ajudando com cotas neste presente, então agora ele segue só por cotas
+                                (assim ninguém compra repetido).
+                              </p>
+                            )
+                          )}
+
+                          {g.kind === 'quota' || (g.kind === 'hybrid' && (hybridMode === 'quota' || !g.fullAvailable)) ? (
                             <>
                               <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-[#fdf8f1] px-3.5 py-2.5 text-xs">
                                 <span className="text-ink/75">
@@ -372,8 +444,9 @@ export function GiftRegistry({
                                   </button>
                                   <button
                                     type="button"
-                                    onClick={() => setQty((q) => Math.min(20, q + 1) /* = MAX_QUOTA_QTY em lib/repo.ts */)}
-                                    className="grid h-7 w-7 place-items-center rounded-full border border-ink/20 text-sm"
+                                    onClick={() => setQty((q) => Math.min(maxQty(g), q + 1))}
+                                    disabled={qty >= maxQty(g)}
+                                    className="grid h-7 w-7 place-items-center rounded-full border border-ink/20 text-sm disabled:opacity-30"
                                   >
                                     +
                                   </button>
@@ -406,7 +479,7 @@ export function GiftRegistry({
                               <button
                                 type="button"
                                 disabled={submitting}
-                                onClick={() => submitClaim(g)}
+                                onClick={() => submitClaim(g, 'quota')}
                                 className="btn-primary min-h-10 w-full text-xs sm:text-sm"
                               >
                                 {submitting ? 'Enviando...' : 'Avisar os noivos'}
@@ -414,19 +487,33 @@ export function GiftRegistry({
                             </>
                           ) : (
                             <>
-                              <p className="text-xs leading-relaxed text-ink-soft">
-                                Caso escolha presentear com este item, você pode marcá-lo abaixo apenas para evitarmos itens repetidos.
+                              <p className="rounded-lg bg-[#fdf8f1] px-3.5 py-2.5 text-xs leading-relaxed text-ink">
+                                <strong>Marque antes de comprar</strong>, por favor: assim o presente sai da lista na
+                                hora e ninguém compra repetido. Depois de marcar, mostramos o endereço para entrega.
                               </p>
 
-                              {g.productUrl && (
-                                <a
-                                  href={g.productUrl}
-                                  target="_blank"
-                                  rel="noopener noreferrer"
-                                  className="btn-ghost min-h-10 w-full text-xs sm:text-sm"
-                                >
-                                  Ver referência na loja ↗
-                                </a>
+                              {g.storeLinks.length > 0 && (
+                                <div>
+                                  <p className="text-xs font-semibold text-ink">
+                                    {g.storeLinks.length > 1 ? 'Escolha a loja que preferir' : 'Onde encontrar'}
+                                  </p>
+                                  <div className="mt-1.5 flex flex-wrap gap-2">
+                                    {g.storeLinks.map((l) => (
+                                      <a
+                                        key={l.url}
+                                        href={l.url}
+                                        target="_blank"
+                                        rel="noopener noreferrer"
+                                        className="rounded-full border border-ink/20 bg-cream px-3.5 py-1.5 text-xs font-semibold text-ink transition-colors hover:border-brick hover:text-brick"
+                                      >
+                                        {l.label} ↗
+                                      </a>
+                                    ))}
+                                  </div>
+                                  <p className="mt-1.5 text-[0.7rem] text-ink/50">
+                                    Os links são referência: pode comprar em outra loja se achar melhor.
+                                  </p>
+                                </div>
                               )}
 
                               <div>
@@ -445,10 +532,10 @@ export function GiftRegistry({
                               <button
                                 type="button"
                                 disabled={submitting}
-                                onClick={() => submitClaim(g)}
+                                onClick={() => submitClaim(g, 'full')}
                                 className="btn-primary min-h-10 w-full text-xs sm:text-sm"
                               >
-                                {submitting ? 'Salvando...' : 'Marcar como escolhido'}
+                                {submitting ? 'Salvando...' : 'Vou dar este presente — marcar no meu nome'}
                               </button>
                             </>
                           )}
@@ -536,7 +623,12 @@ export function GiftRegistry({
                     <ul className="mt-1.5 space-y-1">
                       {myClaims.map((c) => (
                         <li key={c.claimToken} className="flex items-center justify-between gap-2">
-                          <span className="text-ink/80">{c.giftTitle}</span>
+                          <span className="text-ink/80">
+                            {c.giftTitle}
+                            {c.mode === 'quota' || (c.mode === null && !c.needsAddress && c.giftId !== null)
+                              ? ` · ${c.quantity} cota${c.quantity > 1 ? 's' : ''}`
+                              : ''}
+                          </span>
                           <button
                             type="button"
                             onClick={() => undoClaim(c.claimToken)}
@@ -547,6 +639,11 @@ export function GiftRegistry({
                         </li>
                       ))}
                     </ul>
+                    {myClaims.some((c) => c.needsAddress) && !justReservedTitle && (
+                      <div className="mt-3">
+                        <AddressBox address={deliveryAddress} copiedLabel={copiedLabel} onCopy={copyText} />
+                      </div>
+                    )}
                   </div>
                 )}
               </div>
@@ -554,6 +651,49 @@ export function GiftRegistry({
           </div>
         </div>
       </div>
+    </div>
+  );
+}
+
+/** Máximo de cotas que dá para escolher de uma vez (20 = MAX_QUOTA_QTY em lib/repo.ts). */
+function maxQty(g: PublicGift): number {
+  return g.kind === 'hybrid' ? Math.max(1, Math.min(20, g.availableSlots)) : 20;
+}
+
+function AddressBox({
+  address,
+  highlight = false,
+  copiedLabel,
+  onCopy,
+}: {
+  address: string | null;
+  highlight?: boolean;
+  copiedLabel: string | null;
+  onCopy: (text: string, tag: string) => void;
+}) {
+  return (
+    <div
+      className={`mb-4 rounded-xl border p-4 text-left text-sm ${
+        highlight ? 'border-brick/30 bg-[#fdf8f1]' : 'border-ink/12 bg-[#fdf8f1]'
+      }`}
+    >
+      <p className="font-semibold text-ink">📦 Endereço para entrega</p>
+      {address ? (
+        <>
+          <p className="mt-1.5 whitespace-pre-line text-ink/80">{address}</p>
+          <button
+            type="button"
+            onClick={() => onCopy(address, 'address')}
+            className="mt-2.5 rounded-full border border-ink/20 px-3 py-1 text-xs font-semibold text-ink hover:border-brick hover:text-brick"
+          >
+            {copiedLabel === 'address' ? 'Copiado ✓' : 'Copiar endereço'}
+          </button>
+        </>
+      ) : (
+        <p className="mt-1.5 text-ink/70">
+          Os noivos ainda vão informar o endereço por aqui. Se preferir, fale direto com eles. 🙂
+        </p>
+      )}
     </div>
   );
 }
