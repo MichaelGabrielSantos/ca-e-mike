@@ -108,6 +108,10 @@ export function GiftAdminManager({
             <p className="mt-1 text-sm text-ink/60">
               Cadastre cotas divertidas via Pix (com foto!) ou cole o link de um produto da loja (puxamos a foto automaticamente do link, ou você pode enviar uma imagem do seu aparelho).
             </p>
+            <p className="mt-1 text-sm text-ink/60">
+              A lista não aparece no site principal. Envie o link <strong className="font-mono text-ink">/presentes</strong> (ex.:
+              {' '}seusite.com/presentes) só para quem pedir — com <span className="font-mono">?convite=codigo</span> o nome já vem preenchido.
+            </p>
           </div>
           {gifts.length === 0 && (
             <button

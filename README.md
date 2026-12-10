@@ -7,13 +7,13 @@ Site convite digital desenvolvido em **Next.js 15 (App Router) + React 19 + Type
 - [`content/wedding.ts`](file:///c:/dev/Ecomforge/ca-e-mike/content/wedding.ts): **Arquivo único de conteúdo**. Edite textos, data, horário, restaurante, fotos da história e itens da lista de presentes diretamente aqui.
 - [`lib/rsvp.ts`](file:///c:/dev/Ecomforge/ca-e-mike/lib/rsvp.ts): Valores da comemoração (`PRICING`: Adulto `R$ 250` e Criança `R$ 125`), cálculo do resumo do grupo e regras de validação.
 - [`public/photos/save-the-date.webp`](file:///c:/dev/Ecomforge/ca-e-mike/public/photos/save-the-date.webp): Arte principal otimizada a partir de `backg.png`.
-- [`app/page.tsx`](file:///c:/dev/Ecomforge/ca-e-mike/app/page.tsx): Página principal pré-renderizada estaticamente (SSG) com 6 seções:
+- [`app/page.tsx`](file:///c:/dev/Ecomforge/ca-e-mike/app/page.tsx): Página principal pré-renderizada estaticamente (SSG) com as seções do convite:
   1. **Hero / Save the Date** (`components/sections/Hero.tsx`)
   2. **Nossa História** (`components/sections/OurStory.tsx`)
   3. **O Grande Dia** (`components/sections/BigDay.tsx`)
   4. **Informações Importantes** (`components/sections/ImportantInfo.tsx`)
   5. **Confirmação de Presença — RSVP** (`components/sections/Rsvp.tsx` + `components/rsvp/RsvpForm.tsx`)
-  6. **Lista de Presentes — Cotas, Produtos e Pix Simbólico** (`components/sections/Gifts.tsx` + `components/gifts/GiftRegistry.tsx`)
+- [`app/presentes/page.tsx`](app/presentes/page.tsx): **Lista de Presentes em página separada** (`/presentes`), fora do site principal (sem link no menu, `noindex`). Envie o link só para quem pedir; `/presentes?convite=codigo` já identifica o convidado. Usa `components/sections/Gifts.tsx` + `components/gifts/GiftRegistry.tsx`.
 - [`app/admin/page.tsx`](file:///c:/dev/Ecomforge/ca-e-mike/app/admin/page.tsx): Painel administrativo protegido (`/admin`) com:
   - **Convites individuais personalizados (`/c/codigo`):** mostra o nome da pessoa no Hero, no cartão do Grande Dia, no bilhete de Informações Importantes e no RSVP, além de acompanhar em tempo real quem já respondeu e permitir enviar o link direto pelo WhatsApp.
   - **Gestão da Lista de Presentes & Chave Pix:** cadastro de presentes bem-humorados em cotas via Pix (com gerador automático de Pix Copia e Cola), produtos com link externo (que travam quando reservados para ninguém comprar repetido) e Pix simbólico de valor livre.

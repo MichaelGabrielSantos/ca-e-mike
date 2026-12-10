@@ -128,6 +128,7 @@ export function hashKey(value: string): string {
  * Retorna true se a ação pode prosseguir.
  */
 export async function rateLimit(bucket: string, rawKey: string, max: number, windowSeconds: number): Promise<boolean> {
+  await ensureSchema(); // garante a tabela rate_events mesmo se esta for a primeira requisição da instância
   const q = sql();
   const key = hashKey(rawKey);
   const rows = (await q`

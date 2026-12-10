@@ -58,15 +58,20 @@ export function GiftRegistry({
   buttonLabel,
   emptyText,
   externalListUrl,
+  startOpen = false,
 }: {
   buttonLabel: string;
   emptyText: string;
   externalListUrl: string | null;
+  /** Página dedicada (/presentes): a lista já abre expandida, sem o botão de mostrar/ocultar. */
+  startOpen?: boolean;
 }) {
   const { invite, editToken, guestDisplayName, pix: contextPix } = useGuest();
 
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(startOpen);
   const [loading, setLoading] = useState(false);
+  const [loaded, setLoaded] = useState(false);
+  const [loadError, setLoadError] = useState(false);
   const [gifts, setGifts] = useState<PublicGift[]>([]);
   const [pix, setPix] = useState<PublicPixInfo | null>(contextPix);
   const [myClaims, setMyClaims] = useState<OwnClaim[]>([]);
@@ -105,11 +110,15 @@ export function GiftRegistry({
         setGifts(data.gifts ?? []);
         if (data.pix) setPix(data.pix);
         setMyClaims(data.myClaims ?? []);
+        setLoadError(false);
+      } else {
+        setLoadError(true);
       }
     } catch {
-      /* mantém estado anterior */
+      setLoadError(true); /* mantém a lista anterior, se houver */
     } finally {
       setLoading(false);
+      setLoaded(true);
     }
   }, [invite?.code]);
 
@@ -191,12 +200,15 @@ export function GiftRegistry({
     if (!window.confirm('Deseja desmarcar esta sugestão?')) return;
     try {
       const res = await fetch(`/api/gifts?token=${encodeURIComponent(token)}`, { method: 'DELETE' });
-      if (res.ok) {
+      if (res.ok || res.status === 404) {
+        // 404 = já tinha sido removida (ex.: pelos noivos); limpa o registro local também
         removeStoredClaimToken(token);
         await fetchGifts();
+      } else {
+        setFeedback({ type: 'err', text: 'Não foi possível desmarcar agora. Tente de novo em instantes.' });
       }
     } catch {
-      /* ignora */
+      setFeedback({ type: 'err', text: 'Erro de conexão. Confira a internet e tente novamente.' });
     }
   }
 
@@ -204,6 +216,7 @@ export function GiftRegistry({
 
   return (
     <div className="mt-6">
+      {!startOpen && (
       <button
         type="button"
         className="btn-ghost min-h-11 px-5 text-sm text-ink/75"
@@ -224,6 +237,7 @@ export function GiftRegistry({
           <path d="M5 8c1.8 1.7 3.4 3.4 5.2 5.2 1.6-1.9 3.2-3.6 4.9-5.2" />
         </svg>
       </button>
+      )}
 
       <div
         id={panelId}
@@ -247,8 +261,19 @@ export function GiftRegistry({
               </div>
             )}
 
-            {loading && gifts.length === 0 ? (
+            {!loaded || (loading && gifts.length === 0) ? (
               <p className="font-hand py-6 text-center text-2xl text-ink/55">carregando sugestões...</p>
+            ) : loadError && gifts.length === 0 ? (
+              <div className="rounded-xl border border-dashed border-ink/15 bg-[#fbf5ec] px-4 py-5 text-center text-sm text-ink-soft">
+                <p>Não conseguimos carregar a lista agora.</p>
+                <button
+                  type="button"
+                  onClick={() => fetchGifts()}
+                  className="mt-2 text-xs font-semibold text-brick underline underline-offset-4"
+                >
+                  Tentar de novo
+                </button>
+              </div>
             ) : !hasAnyOption ? (
               <p className="rounded-xl border border-dashed border-ink/15 bg-[#fbf5ec] px-4 py-5 text-center text-sm text-ink-soft">
                 {emptyText}
@@ -347,7 +372,7 @@ export function GiftRegistry({
                                   </button>
                                   <button
                                     type="button"
-                                    onClick={() => setQty((q) => Math.min(20, q + 1))}
+                                    onClick={() => setQty((q) => Math.min(20, q + 1) /* = MAX_QUOTA_QTY em lib/repo.ts */)}
                                     className="grid h-7 w-7 place-items-center rounded-full border border-ink/20 text-sm"
                                   >
                                     +

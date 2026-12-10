@@ -3,6 +3,7 @@
 import { revalidatePath } from 'next/cache';
 import { checkPassword, clientIp, endSession, isAdmin, startSession, adminConfig } from '@/lib/auth';
 import { clearRateLimit, rateLimit } from '@/lib/db';
+import { describePixKey } from '@/lib/pix';
 import {
   createGift,
   createInvite,
@@ -67,7 +68,8 @@ export async function saveSettingsAction(_prev: ActionState, form: FormData): Pr
     pixCity,
   });
   revalidatePath('/admin');
-  return { ok: 'Configurações e chave Pix salvas!' };
+  if (!pixKey.trim()) return { ok: 'Configurações salvas (sem chave Pix: as cotas não mostram Pix Copia e Cola).' };
+  return { ok: `Configurações salvas! Chave Pix interpretada como: ${describePixKey(pixKey)}. Teste um Pix de R$ 1 antes de divulgar.` };
 }
 
 export async function createInviteAction(_prev: ActionState, form: FormData): Promise<ActionState> {

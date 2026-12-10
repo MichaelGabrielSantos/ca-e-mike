@@ -579,6 +579,9 @@ export async function resolveGuestIdentity(opts: {
   return null;
 }
 
+/** Limite de cotas por registro (o seletor da tela usa o mesmo valor). */
+export const MAX_QUOTA_QTY = 20;
+
 export type ClaimGiftResult =
   | { ok: true; claimToken: string; giftId: number | null; quantity: number; amountCents: number }
   | { ok: false; status: number; error: string };
@@ -612,7 +615,7 @@ export async function claimGift(params: {
 
   // Caso 1: Pix simbólico de valor livre (não consome cotas de item específico)
   if (params.giftId === null) {
-    const cents = Math.max(0, Math.round((Number(params.symbolicAmountReais) || 0) * 100));
+    const cents = Math.min(5_000_000, Math.max(0, Math.round((Number(params.symbolicAmountReais) || 0) * 100)));
     await sql()`
       INSERT INTO gift_claims (claim_token, gift_id, invite_code, guest_name, quantity, amount_cents, note)
       VALUES (${claimToken}, NULL, ${identity.inviteCode}, ${identity.guestName}, 1, ${cents}, ${note})
@@ -620,14 +623,22 @@ export async function claimGift(params: {
     return { ok: true, claimToken, giftId: null, quantity: 1, amountCents: cents };
   }
 
-  // Caso 2: Reserva atômica de cota(s) ou produto
+  // Caso 2: cota(s) via Pix ou reserva de produto
   const giftId = Number(params.giftId);
-  const qty = Math.min(50, Math.max(1, Math.floor(Number(params.quantity) || 1)));
   if (!Number.isInteger(giftId) || giftId <= 0) {
     return { ok: false, status: 400, error: 'Presente inválido.' };
   }
 
-  const inserted = (await sql()`
+  const giftRows = (await sql()`SELECT kind, active FROM gifts WHERE id = ${giftId}`) as { kind: string; active: boolean }[];
+  const gift = giftRows[0];
+  if (!gift || !gift.active) {
+    return { ok: false, status: 404, error: 'Esse presente não está mais disponível na lista.' };
+  }
+
+  // Produto é sempre 1 unidade por reserva; cota aceita até 20 (mesmo limite da tela)
+  const qty = gift.kind === 'product' ? 1 : Math.min(MAX_QUOTA_QTY, Math.max(1, Math.floor(Number(params.quantity) || 1)));
+
+  const insertClaim = (q: ReturnType<typeof sql>) => q`
     INSERT INTO gift_claims (claim_token, gift_id, invite_code, guest_name, quantity, amount_cents, note)
     SELECT ${claimToken}, g.id, ${identity.inviteCode}, ${identity.guestName}, ${qty}, g.price_cents * ${qty}, ${note}
     FROM gifts g
@@ -638,13 +649,32 @@ export async function claimGift(params: {
         OR COALESCE((SELECT SUM(c.quantity)::int FROM gift_claims c WHERE c.gift_id = g.id), 0) + ${qty} <= g.total_slots
       )
     RETURNING id, amount_cents
-  `) as { id: number; amount_cents: number }[];
+  `;
+
+  let inserted: { id: number; amount_cents: number }[] = [];
+  if (gift.kind === 'quota') {
+    inserted = (await insertClaim(sql())) as typeof inserted;
+  } else {
+    // Produto: transação SERIALIZABLE impede que dois cliques simultâneos reservem o mesmo item.
+    // Em conflito o Postgres aborta uma delas (40001) e tentamos de novo, já vendo a reserva da outra.
+    for (let attempt = 0; attempt < 4; attempt++) {
+      try {
+        const q = sql();
+        const [rows] = await q.transaction([insertClaim(q)], { isolationLevel: 'Serializable' });
+        inserted = rows as typeof inserted;
+        break;
+      } catch (err) {
+        if ((err as { code?: string }).code !== '40001' || attempt === 3) throw err;
+        await new Promise((r) => setTimeout(r, 40 + Math.random() * 80));
+      }
+    }
+  }
 
   if (!inserted[0]) {
     return {
       ok: false,
       status: 409,
-      error: 'Ops! Alguém acabou de escolher esse presente ou não há mais essa quantidade de cotas disponível.',
+      error: 'Ops! Alguém acabou de escolher esse presente. Dá uma olhada nas outras sugestões 🙂',
     };
   }
 
