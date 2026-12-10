@@ -59,9 +59,10 @@ export interface Rsvp {
 /**
  * quota   = cota via Pix (sem limite, itens bem-humorados)
  * product = produto comprado na loja (1+ unidades, vários links de loja)
- * hybrid  = produto caro: dá para ajudar com cotas OU comprar inteiro pelos links.
+ * hybrid  = produto caro: dá para ajudar com cotas E/OU comprar inteiro pelos links.
  *           total_slots = nº de cotas, price_cents = valor de cada cota.
- *           Comprar inteiro só é possível enquanto ninguém deu cota (e vice-versa).
+ *           Cotas e compra inteira coexistem: o item inteiro só pode ser comprado por UMA pessoa
+ *           e as cotas vão até completar total_slots, de forma independente.
  */
 export type GiftKind = 'quota' | 'product' | 'hybrid';
 export type ClaimMode = 'quota' | 'full';
@@ -82,7 +83,7 @@ export interface GiftItemRecord {
   availableSlots: number;
   productUrl: string | null;
   storeLinks: StoreLink[];
-  /** Híbrido: ainda dá para comprar o item inteiro (ninguém deu cota). */
+  /** Híbrido: ninguém marcou ainda que vai comprar o item inteiro. */
   fullAvailable: boolean;
   imageUrl: string | null;
   emoji: string | null;
@@ -443,6 +444,7 @@ interface GiftRow {
   price_cents: number;
   total_slots: number;
   claimed_slots: number;
+  full_claims?: number;
   product_url: string | null;
   store_links: unknown;
   image_url: string | null;
@@ -504,7 +506,7 @@ function toGiftItem(r: GiftRow, hideQuotaClaims = false): GiftItemRecord {
     availableSlots: available,
     productUrl: storeLinks[0]?.url ?? r.product_url,
     storeLinks,
-    fullAvailable: kind === 'hybrid' && rawClaimed === 0,
+    fullAvailable: kind === 'hybrid' && (Number(r.full_claims) || 0) === 0,
     imageUrl: r.image_url ?? null,
     emoji: r.emoji,
     active: Boolean(r.active),
@@ -517,7 +519,8 @@ export async function listPublicGifts(): Promise<GiftItemRecord[]> {
   const rows = (await sql()`
     SELECT
       g.*,
-      COALESCE((SELECT SUM(c.quantity)::int FROM gift_claims c WHERE c.gift_id = g.id), 0) AS claimed_slots
+      COALESCE((SELECT SUM(c.quantity)::int FROM gift_claims c WHERE c.gift_id = g.id AND c.mode IS DISTINCT FROM 'full'), 0) AS claimed_slots,
+      (SELECT count(*)::int FROM gift_claims c WHERE c.gift_id = g.id AND c.mode = 'full') AS full_claims
     FROM gifts g
     WHERE g.active = true
     ORDER BY g.sort_order ASC, g.id ASC
@@ -530,7 +533,8 @@ export async function listAllGiftsAdmin(): Promise<GiftItemRecord[]> {
   const rows = (await sql()`
     SELECT
       g.*,
-      COALESCE((SELECT SUM(c.quantity)::int FROM gift_claims c WHERE c.gift_id = g.id), 0) AS claimed_slots
+      COALESCE((SELECT SUM(c.quantity)::int FROM gift_claims c WHERE c.gift_id = g.id AND c.mode IS DISTINCT FROM 'full'), 0) AS claimed_slots,
+      (SELECT count(*)::int FROM gift_claims c WHERE c.gift_id = g.id AND c.mode = 'full') AS full_claims
     FROM gifts g
     ORDER BY g.sort_order ASC, g.id ASC
   `) as GiftRow[];
@@ -746,33 +750,36 @@ export async function claimGift(params: {
     return { ok: false, status: 404, error: 'Esse presente não está mais disponível na lista.' };
   }
   const kind = parseKind(gift.kind);
-  const totalSlots = Math.max(1, Number(gift.total_slots) || 1);
   const unitCents = Math.max(0, Number(gift.price_cents) || 0);
 
   // Regras por tipo:
   // - quota: sem limite, até 20 cotas por registro
   // - product: 1 unidade por reserva, até acabar as unidades
-  // - hybrid 'quota': cotas até completar o total; 'full': só se ninguém deu cota ainda (ocupa todas)
+  // - hybrid 'quota': cotas até completar o total; 'full': uma única pessoa compra o item inteiro
+  //   (cotas e compra inteira são independentes)
   const mode: ClaimMode | null = kind === 'hybrid' ? (params.mode === 'full' ? 'full' : 'quota') : null;
   const askedQty = Math.min(MAX_QUOTA_QTY, Math.max(1, Math.floor(Number(params.quantity) || 1)));
-  const qty = kind === 'product' ? 1 : mode === 'full' ? totalSlots : askedQty;
+  const qty = kind === 'product' || mode === 'full' ? 1 : askedQty;
   const amountCents = kind === 'product' ? unitCents : mode === 'full' ? 0 : unitCents * qty;
   const needsAddress = kind === 'product' || mode === 'full';
-  const rule = kind === 'quota' ? 'free' : mode === 'full' ? 'empty' : 'fits';
+  const rule = kind === 'quota' ? 'free' : mode === 'full' ? 'single' : 'fits';
 
   const insertClaim = (q: ReturnType<typeof sql>) => q`
     INSERT INTO gift_claims (claim_token, gift_id, invite_code, guest_name, quantity, amount_cents, note, mode)
     SELECT ${claimToken}, g.id, ${identity.inviteCode}, ${identity.guestName}, ${qty}, ${amountCents}, ${note}, ${mode}
     FROM gifts g
     CROSS JOIN LATERAL (
-      SELECT COALESCE(SUM(c.quantity), 0)::int AS used FROM gift_claims c WHERE c.gift_id = g.id
+      SELECT
+        COALESCE(SUM(c.quantity) FILTER (WHERE c.mode IS DISTINCT FROM 'full'), 0)::int AS used,
+        count(*) FILTER (WHERE c.mode = 'full')::int AS fulls
+      FROM gift_claims c WHERE c.gift_id = g.id
     ) u
     WHERE g.id = ${giftId}
       AND g.active = true
       AND g.kind = ${kind}
       AND (
         ${rule} = 'free'
-        OR (${rule} = 'empty' AND u.used = 0)
+        OR (${rule} = 'single' AND u.fulls = 0)
         OR (${rule} = 'fits' AND u.used + ${qty} <= g.total_slots)
       )
     RETURNING id
@@ -800,9 +807,9 @@ export async function claimGift(params: {
   if (!inserted[0]) {
     const error =
       mode === 'full'
-        ? 'Alguém já começou a dar cotas para esse presente, então ele não pode mais ser comprado inteiro. Você ainda pode ajudar com cotas 🙂'
+        ? 'Alguém acabou de marcar que vai comprar esse presente inteiro. Se quiser, ainda dá para ajudar com cotas 🙂'
         : mode === 'quota'
-          ? 'Não há mais essa quantidade de cotas disponível (ou alguém já vai comprar o presente inteiro). Atualizamos a lista pra você.'
+          ? 'Não há mais essa quantidade de cotas disponível. Atualizamos a lista pra você.'
           : 'Ops! Alguém acabou de escolher esse presente. Dá uma olhada nas outras sugestões 🙂';
     return { ok: false, status: 409, error };
   }

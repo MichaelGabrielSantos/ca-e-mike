@@ -19,7 +19,7 @@ Site convite digital desenvolvido em **Next.js 15 (App Router) + React 19 + Type
   - **Gestão da Lista de Presentes & Chave Pix:** três tipos de presente:
     - **Cotas via Pix** (itens bem-humorados, com Pix Copia e Cola automático);
     - **Produto por link de loja** — até 6 lojas por produto; trava quando reservado para ninguém comprar repetido;
-    - **Produto caro: Cotas + Lojas** — o convidado ajuda com cotas *ou* compra inteiro. Comprar inteiro só fica disponível enquanto ninguém deu cota; depois da primeira cota, segue só por cotas até completar.
+    - **Produto caro: Cotas + Lojas** — o convidado ajuda com cotas *e/ou* compra inteiro. As duas convivem: o item inteiro só pode ser marcado por uma pessoa (os links de loja somem depois disso) e as cotas seguem até completar.
     - Pix simbólico de valor livre.
   - **Endereço de entrega:** configurado no admin e mostrado só para quem reservou algo para comprar na loja (não fica público no site).
   - **Métricas de RSVP e exportação para CSV.**

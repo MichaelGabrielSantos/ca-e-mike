@@ -175,9 +175,9 @@ export function GiftAdminManager({
         </div>
         {kind === 'hybrid' && (
           <p className="mt-2 text-xs text-ink/60">
-            O convidado pode ajudar com cotas via Pix <strong>ou</strong> comprar o item inteiro em uma das lojas.
-            Para não repetir: comprar inteiro só fica disponível enquanto ninguém deu cota; depois da primeira cota,
-            o item segue só por cotas até completar.
+            O convidado pode ajudar com cotas via Pix <strong>e/ou</strong> comprar o item inteiro em uma das lojas.
+            As duas coisas convivem: o item inteiro só pode ser marcado por uma pessoa (some das lojas depois disso)
+            e as cotas seguem até completar.
           </p>
         )}
 
@@ -484,9 +484,9 @@ export function GiftAdminManager({
 }
 
 function hybridAdminBadge(g: GiftItemRecord, claims: GiftClaimRecord[]): string {
-  const full = claims.some((c) => c.giftId === g.id && c.mode === 'full');
-  if (full) return 'Comprado inteiro na loja';
-  return `${g.claimedSlots}/${g.totalSlots} cotas de ${formatCents(g.priceCents)}`;
+  const full = claims.find((c) => c.giftId === g.id && c.mode === 'full');
+  const quotas = `${g.claimedSlots}/${g.totalSlots} cotas de ${formatCents(g.priceCents)}`;
+  return full ? `${quotas} · inteiro: ${full.guestName}` : quotas;
 }
 
 function HybridPriceFields({

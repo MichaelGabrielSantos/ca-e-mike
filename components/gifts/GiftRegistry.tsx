@@ -163,6 +163,7 @@ export function GiftRegistry({
     setActiveId(target);
     setJustReservedTitle(null);
     const g = typeof target === 'number' ? gifts.find((x) => x.id === target) : null;
+    // Abre na opção que ainda está disponível (comprar inteiro primeiro, se der)
     setHybridMode(g?.kind === 'hybrid' && g.fullAvailable ? 'full' : 'quota');
     setQty(1);
     setSymbolicValue('');
@@ -320,7 +321,16 @@ export function GiftRegistry({
               <div className="space-y-3">
                 {/* Lista compacta e discreta de sugestões (miniaturas pequenas, sem vitrine comercial) */}
                 {gifts.map((g) => {
-                  const soldOut = g.kind !== 'quota' && g.availableSlots <= 0;
+                  const quotasLeft = g.kind === 'hybrid' && g.availableSlots > 0;
+                  const soldOut =
+                    g.kind === 'product'
+                      ? g.availableSlots <= 0
+                      : g.kind === 'hybrid'
+                        ? !quotasLeft && !g.fullAvailable
+                        : false;
+                  // Opção efetiva do híbrido: respeita o que ainda está disponível
+                  const hMode: 'quota' | 'full' =
+                    g.kind !== 'hybrid' ? 'full' : !g.fullAvailable ? 'quota' : !quotasLeft ? 'full' : hybridMode;
                   const isOpen = activeId === g.id && !soldOut;
                   const unitCents = g.priceCents;
 
@@ -365,9 +375,14 @@ export function GiftRegistry({
                                   : `Valor aprox. ${formatCents(unitCents)}`}
                             </p>
                           )}
-                          {g.kind === 'hybrid' && !soldOut && g.claimedSlots > 0 && (
+                          {g.kind === 'hybrid' && !soldOut && (g.claimedSlots > 0 || !g.fullAvailable) && (
                             <p className="mt-0.5 text-xs text-ink/55">
-                              Faltam {g.availableSlots} de {g.totalSlots} cotas
+                              {quotasLeft
+                                ? g.claimedSlots > 0
+                                  ? `Faltam ${g.availableSlots} de ${g.totalSlots} cotas`
+                                  : `${g.totalSlots} cotas disponíveis`
+                                : 'Cotas completas ♥'}
+                              {!g.fullAvailable && ' · item inteiro já escolhido'}
                             </p>
                           )}
                           {soldOut && (
@@ -400,8 +415,8 @@ export function GiftRegistry({
                             </div>
                           )}
 
-                          {g.kind === 'hybrid' && (
-                            g.fullAvailable ? (
+                          {g.kind === 'hybrid' &&
+                            (g.fullAvailable && quotasLeft ? (
                               <div className="inline-flex w-full rounded-full bg-ink/5 p-1 text-xs font-semibold">
                                 {(['full', 'quota'] as const).map((m) => (
                                   <button
@@ -412,7 +427,7 @@ export function GiftRegistry({
                                       setQty(1);
                                     }}
                                     className={`flex-1 rounded-full px-3 py-2 transition-colors ${
-                                      hybridMode === m ? 'bg-cream text-ink shadow-xs' : 'text-ink/60'
+                                      hMode === m ? 'bg-cream text-ink shadow-xs' : 'text-ink/60'
                                     }`}
                                   >
                                     {m === 'full' ? 'Comprar o presente inteiro' : 'Ajudar com cotas via Pix'}
@@ -421,13 +436,13 @@ export function GiftRegistry({
                               </div>
                             ) : (
                               <p className="text-xs leading-relaxed text-ink-soft">
-                                Já tem gente ajudando com cotas neste presente, então agora ele segue só por cotas
-                                (assim ninguém compra repetido).
+                                {g.fullAvailable
+                                  ? 'As cotas deste presente já foram completadas, mas ainda dá para comprá-lo inteiro.'
+                                  : 'Alguém já vai dar este presente inteiro, mas ainda dá para ajudar com cotas via Pix.'}
                               </p>
-                            )
-                          )}
+                            ))}
 
-                          {g.kind === 'quota' || (g.kind === 'hybrid' && (hybridMode === 'quota' || !g.fullAvailable)) ? (
+                          {g.kind === 'quota' || (g.kind === 'hybrid' && hMode === 'quota') ? (
                             <>
                               <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-[#fdf8f1] px-3.5 py-2.5 text-xs">
                                 <span className="text-ink/75">
@@ -488,8 +503,8 @@ export function GiftRegistry({
                           ) : (
                             <>
                               <p className="rounded-lg bg-[#fdf8f1] px-3.5 py-2.5 text-xs leading-relaxed text-ink">
-                                <strong>Marque antes de comprar</strong>, por favor: assim o presente sai da lista na
-                                hora e ninguém compra repetido. Depois de marcar, mostramos o endereço para entrega.
+                                <strong>Marque antes de comprar</strong>, por favor: assim ele fica marcado no seu
+                                nome na hora e ninguém compra repetido. Depois de marcar, mostramos o endereço para entrega.
                               </p>
 
                               {g.storeLinks.length > 0 && (
