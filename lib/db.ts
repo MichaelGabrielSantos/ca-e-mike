@@ -101,6 +101,16 @@ async function createSchema(): Promise<void> {
   )`;
   // Em presentes híbridos: 'quota' (ajudou com cotas) ou 'full' (vai comprar o item inteiro)
   await q`ALTER TABLE gift_claims ADD COLUMN IF NOT EXISTS mode text`;
+  // Reserva de produto: vale por HOLD_HOURS até a pessoa confirmar "já comprei" (confirmed_at).
+  // Na primeira vez que a coluna é criada, registros antigos contam como confirmados (não expiram de repente).
+  const hasConfirmed = (await q`
+    SELECT 1 FROM information_schema.columns
+    WHERE table_name = 'gift_claims' AND column_name = 'confirmed_at'
+  `) as unknown[];
+  if (hasConfirmed.length === 0) {
+    await q`ALTER TABLE gift_claims ADD COLUMN IF NOT EXISTS confirmed_at timestamptz`;
+    await q`UPDATE gift_claims SET confirmed_at = created_at WHERE confirmed_at IS NULL`;
+  }
   await q`CREATE INDEX IF NOT EXISTS gift_claims_gift_idx ON gift_claims (gift_id)`;
   await q`CREATE INDEX IF NOT EXISTS gift_claims_invite_idx ON gift_claims (invite_code)`;
 

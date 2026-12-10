@@ -21,6 +21,7 @@ Site convite digital desenvolvido em **Next.js 15 (App Router) + React 19 + Type
     - **Produto por link de loja** — até 6 lojas por produto; sai da lista quando todas as unidades são reservadas, para ninguém comprar repetido;
     - **Produto caro: Cotas + Lojas** — o convidado ajuda com cotas *ou* compra inteiro (mesmo que já existam cotas). Quando alguém marca a compra inteira, ou as cotas completam, o item sai da lista do site.
     - Pix simbólico de valor livre.
+  - **Reserva com confirmação:** quem marca um produto (ou "comprar inteiro") segura o item por 48h e recebe o endereço. Depois de comprar, toca em "Já comprei" (no mesmo aparelho ou pelo link de confirmação `/presentes?reserva=...`). Sem confirmação em 48h, a reserva expira e o item volta para a lista. No admin dá para ver o status e "Marcar comprado". Prazo em `HOLD_HOURS` (`lib/repo.ts`).
   - **Endereço de entrega:** configurado no admin e mostrado só para quem reservou algo para comprar na loja (não fica público no site).
   - **Métricas de RSVP e exportação para CSV.**
 

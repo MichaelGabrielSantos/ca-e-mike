@@ -4,6 +4,7 @@ import { useActionState, useEffect, useRef, useState, useTransition, type Change
 import type { GiftClaimRecord, GiftItemRecord } from '@/lib/repo';
 import { formatBRL } from '@/lib/rsvp';
 import {
+  confirmGiftClaimAction,
   createGiftAction,
   deleteGiftAction,
   deleteGiftClaimAction,
@@ -458,11 +459,27 @@ export function GiftAdminManager({
                       <strong className="ml-1.5 text-ink">({formatCents(c.amountCents)})</strong>
                     )}
                   </p>
+                  {(c.giftKind === 'product' || c.mode === 'full') && <ClaimStatusBadge claim={c} />}
                   {c.note && <p className="mt-1 text-sm text-ink/70 italic">“{c.note}”</p>}
                   <p className="mt-1 text-xs text-ink/40">
                     {new Date(c.createdAt).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })}
                   </p>
                 </div>
+                <div className="flex items-center gap-1">
+                {(c.giftKind === 'product' || c.mode === 'full') && c.status !== 'confirmed' && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      start(async () => {
+                        const res = await confirmGiftClaimAction(c.id);
+                        if (res?.error) alert(res.error);
+                      })
+                    }
+                    className="rounded-full border border-ink/15 px-3 py-1 text-xs font-semibold text-ink/70 hover:border-brick hover:text-brick"
+                  >
+                    Marcar comprado
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() =>
@@ -474,6 +491,7 @@ export function GiftAdminManager({
                 >
                   ✕
                 </button>
+                </div>
               </li>
             ))}
           </ul>
@@ -484,9 +502,9 @@ export function GiftAdminManager({
 }
 
 function hybridAdminBadge(g: GiftItemRecord, claims: GiftClaimRecord[]): string {
-  const full = claims.find((c) => c.giftId === g.id && c.mode === 'full');
+  const full = claims.find((c) => c.giftId === g.id && c.mode === 'full' && c.status !== 'expired');
   const quotas = `${g.claimedSlots}/${g.totalSlots} cotas de ${formatCents(g.priceCents)}`;
-  if (full) return `${quotas} · comprado inteiro por ${full.guestName} — fora da lista`;
+  if (full) return `${quotas} · ${full.status === 'confirmed' ? 'comprado' : 'reservado'} inteiro por ${full.guestName} — fora da lista`;
   if (g.availableSlots <= 0) return `${quotas} · cotas completas — fora da lista`;
   return quotas;
 }
@@ -615,5 +633,25 @@ function GiftLinksInline({ giftId, links }: { giftId: number; links: { label: st
         {msg && <span className="text-xs text-wine">{msg}</span>}
       </div>
     </div>
+  );
+}
+
+function ClaimStatusBadge({ claim }: { claim: GiftClaimRecord }) {
+  const fmt = (iso: string) =>
+    new Date(iso).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+  if (claim.status === 'confirmed') {
+    return <p className="mt-1 text-xs font-semibold text-emerald-800">✓ Confirmou que comprou</p>;
+  }
+  if (claim.status === 'pending' && claim.expiresAt) {
+    return (
+      <p className="mt-1 text-xs font-semibold text-amber-800">
+        ⏳ Reservado, aguardando confirmação · expira {fmt(claim.expiresAt)}
+      </p>
+    );
+  }
+  return (
+    <p className="mt-1 text-xs font-semibold text-ink/50">
+      ⌛ Reserva expirou sem confirmação — o item voltou para a lista
+    </p>
   );
 }

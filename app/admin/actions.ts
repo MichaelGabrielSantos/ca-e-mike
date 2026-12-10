@@ -5,6 +5,7 @@ import { checkPassword, clientIp, endSession, isAdmin, startSession, adminConfig
 import { clearRateLimit, rateLimit } from '@/lib/db';
 import { describePixKey } from '@/lib/pix';
 import {
+  confirmClaimAdmin,
   createGift,
   createInvite,
   deleteGift,
@@ -225,4 +226,11 @@ export async function updateGiftLinksAction(id: number, links: StoreLink[]): Pro
   } catch (e) {
     return { error: (e as Error).message };
   }
+}
+
+export async function confirmGiftClaimAction(id: number): Promise<ActionState> {
+  await requireAdmin();
+  const res = await confirmClaimAdmin(id);
+  revalidatePath('/admin');
+  return res.ok ? { ok: 'Marcado como comprado.' } : { error: res.error };
 }

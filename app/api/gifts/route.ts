@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { DbNotConfiguredError, rateLimit } from '@/lib/db';
 import { clientIp } from '@/lib/auth';
-import { cancelOwnClaim, claimGift, getSettings, listOwnClaims, listPublicGifts } from '@/lib/repo';
+import { cancelOwnClaim, claimGift, confirmOwnClaim, getSettings, listOwnClaims, listPublicGifts } from '@/lib/repo';
 
 export const dynamic = 'force-dynamic';
 
@@ -32,7 +32,9 @@ export async function GET(req: Request) {
         : null,
       myClaims,
       // Endereço só para quem tem reserva de produto neste aparelho/convite (não fica público)
-      deliveryAddress: myClaims.some((c) => c.needsAddress) ? settings.deliveryAddress || null : null,
+      deliveryAddress: myClaims.some((c) => c.needsAddress && c.status !== 'expired')
+        ? settings.deliveryAddress || null
+        : null,
     });
   } catch (err) {
     if (err instanceof DbNotConfiguredError) {
@@ -117,3 +119,27 @@ export async function DELETE(req: Request) {
   }
 }
 
+
+/** Convidado confirma "já comprei" numa reserva de loja. */
+export async function PATCH(req: Request) {
+  try {
+    const body = (await req.json().catch(() => ({}))) as { token?: string };
+    const token = String(body.token ?? '').trim();
+    if (!token) return NextResponse.json({ error: 'Token ausente.' }, { status: 400 });
+
+    const allowed = await rateLimit('gift_confirm', await clientIp(), 30, 10 * 60);
+    if (!allowed) {
+      return NextResponse.json({ error: 'Muitas tentativas seguidas. Aguarde alguns minutinhos 🙂' }, { status: 429 });
+    }
+
+    const result = await confirmOwnClaim(token);
+    if (!result.ok) return NextResponse.json({ error: result.error }, { status: result.status });
+    return NextResponse.json({ ok: true });
+  } catch (err) {
+    if (err instanceof DbNotConfiguredError) {
+      return NextResponse.json({ error: 'Indisponível.' }, { status: 503 });
+    }
+    console.error('[gifts PATCH]', err);
+    return NextResponse.json({ error: 'Erro ao confirmar. Tenta de novo?' }, { status: 500 });
+  }
+}

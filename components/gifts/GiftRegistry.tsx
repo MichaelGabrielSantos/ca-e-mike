@@ -35,6 +35,14 @@ interface OwnClaim {
   createdAt: string;
   mode: 'quota' | 'full' | null;
   needsAddress: boolean;
+  status: 'confirmed' | 'pending' | 'expired';
+  expiresAt: string | null;
+}
+
+const HOLD_HOURS = 48; // = HOLD_HOURS em lib/repo.ts
+
+function formatWhen(iso: string): string {
+  return new Date(iso).toLocaleString('pt-BR', { weekday: 'short', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
 }
 
 function readStoredClaimTokens(): string[] {
@@ -87,8 +95,9 @@ export function GiftRegistry({
   const [deliveryAddress, setDeliveryAddress] = useState<string | null>(null);
   /** Presente híbrido aberto: ajudar com cotas ou comprar inteiro */
   const [hybridMode, setHybridMode] = useState<'quota' | 'full'>('quota');
-  /** Mostra o endereço em destaque logo após reservar algo para comprar na loja */
-  const [justReservedTitle, setJustReservedTitle] = useState<string | null>(null);
+  /** Mostra endereço e instruções em destaque logo após reservar algo para comprar na loja */
+  const [justReserved, setJustReserved] = useState<{ title: string; token: string; expiresAt: string | null } | null>(null);
+  const justReservedTitle = justReserved?.title ?? null;
 
   const [activeId, setActiveId] = useState<number | 'symbolic' | null>(null);
   const [qty, setQty] = useState(1);
@@ -104,6 +113,12 @@ export function GiftRegistry({
   useEffect(() => {
     if (contextPix) setPix(contextPix);
   }, [contextPix]);
+
+  // Link de confirmação (/presentes?reserva=TOKEN): recupera a reserva em outro aparelho
+  useEffect(() => {
+    const token = new URLSearchParams(window.location.search).get('reserva')?.trim() ?? '';
+    if (token.length >= 20 && token.length <= 64) addStoredClaimToken(token);
+  }, []);
 
   useEffect(() => {
     if (guestDisplayName && !manualName) {
@@ -161,7 +176,7 @@ export function GiftRegistry({
       return;
     }
     setActiveId(target);
-    setJustReservedTitle(null);
+    setJustReserved(null);
     const g = typeof target === 'number' ? gifts.find((x) => x.id === target) : null;
     setHybridMode('full');
     setQty(1);
@@ -206,10 +221,10 @@ export function GiftRegistry({
       setSymbolicValue('');
       if (data.needsAddress && gift) {
         setDeliveryAddress(data.deliveryAddress ?? null);
-        setJustReservedTitle(gift.title);
+        setJustReserved({ title: gift.title, token: data.claimToken, expiresAt: data.expiresAt ?? null });
         setFeedback({
           type: 'ok',
-          text: `Prontinho, ${chosenName}! "${gift.title}" ficou marcado no seu nome e saiu da lista, então ninguém vai comprar repetido. ♥`,
+          text: `Prontinho, ${chosenName}! "${gift.title}" está reservado no seu nome por ${HOLD_HOURS}h e saiu da lista. Depois de comprar, é só tocar em "Já comprei" aqui embaixo.`,
         });
       } else {
         setFeedback({
@@ -222,6 +237,27 @@ export function GiftRegistry({
       setFeedback({ type: 'err', text: 'Erro de conexão. Confira a internet e tente novamente.' });
     } finally {
       setSubmitting(false);
+    }
+  }
+
+  async function confirmPurchase(token: string) {
+    setFeedback(null);
+    try {
+      const res = await fetch('/api/gifts', {
+        method: 'PATCH',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ token }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setFeedback({ type: 'err', text: data.error ?? 'Não foi possível confirmar agora.' });
+      } else {
+        setJustReserved(null);
+        setFeedback({ type: 'ok', text: 'Compra confirmada! Muito obrigado pelo carinho ♥' });
+      }
+      await fetchGifts();
+    } catch {
+      setFeedback({ type: 'err', text: 'Erro de conexão. Confira a internet e tente novamente.' });
     }
   }
 
@@ -241,7 +277,8 @@ export function GiftRegistry({
     }
   }
 
-  const hasAnyOption = gifts.length > 0 || Boolean(pix?.key) || Boolean(externalListUrl);
+  // Mesmo sem presentes disponíveis, quem tem reserva precisa ver a própria lista (confirmar, desistir)
+  const hasAnyOption = gifts.length > 0 || Boolean(pix?.key) || Boolean(externalListUrl) || myClaims.length > 0;
 
   return (
     <div className="mt-6">
@@ -290,13 +327,17 @@ export function GiftRegistry({
               </div>
             )}
 
-            {justReservedTitle && (
-              <AddressBox
-                address={deliveryAddress}
-                highlight
-                copiedLabel={copiedLabel}
-                onCopy={copyText}
-              />
+            {justReserved && (
+              <>
+                <AddressBox address={deliveryAddress} highlight copiedLabel={copiedLabel} onCopy={copyText} />
+                <ReservationHelp
+                  token={justReserved.token}
+                  expiresAt={justReserved.expiresAt}
+                  copiedLabel={copiedLabel}
+                  onCopy={copyText}
+                  onConfirm={() => confirmPurchase(justReserved.token)}
+                />
+              </>
             )}
 
             {!loaded || (loading && gifts.length === 0) ? (
@@ -489,7 +530,8 @@ export function GiftRegistry({
                             <>
                               <p className="rounded-lg bg-[#fdf8f1] px-3.5 py-2.5 text-xs leading-relaxed text-ink">
                                 <strong>Marque antes de comprar</strong>, por favor: assim ele fica marcado no seu
-                                nome na hora e ninguém compra repetido. Depois de marcar, mostramos o endereço para entrega.
+                                nome na hora e ninguém compra repetido. Depois de marcar, mostramos o endereço para entrega e
+                                você tem {HOLD_HOURS}h para confirmar a compra.
                               </p>
 
                               {g.storeLinks.length > 0 && (
@@ -628,18 +670,44 @@ export function GiftRegistry({
                             {c.mode === 'quota' || (c.mode === null && !c.needsAddress && c.giftId !== null)
                               ? ` · ${c.quantity} cota${c.quantity > 1 ? 's' : ''}`
                               : ''}
+                            {c.needsAddress && c.status === 'pending' && c.expiresAt && (
+                              <span className="block text-[0.7rem] text-amber-800">
+                                Reservado até {formatWhen(c.expiresAt)} · confirme depois de comprar
+                              </span>
+                            )}
+                            {c.needsAddress && c.status === 'expired' && (
+                              <span className="block text-[0.7rem] text-ink/50">
+                                A reserva expirou e o presente voltou para a lista. Se já comprou, confirme:
+                              </span>
+                            )}
+                            {c.needsAddress && c.status === 'confirmed' && (
+                              <span className="block text-[0.7rem] font-semibold text-emerald-800">Compra confirmada ✓</span>
+                            )}
                           </span>
-                          <button
-                            type="button"
-                            onClick={() => undoClaim(c.claimToken)}
-                            className="text-ink/45 underline hover:text-brick"
-                          >
-                            desmarcar
-                          </button>
+                          <span className="flex shrink-0 items-center gap-2">
+                            {c.needsAddress && c.status !== 'confirmed' && (
+                              <button
+                                type="button"
+                                onClick={() => confirmPurchase(c.claimToken)}
+                                className="rounded-full bg-brick px-2.5 py-1 font-semibold text-cream hover:bg-wine"
+                              >
+                                Já comprei
+                              </button>
+                            )}
+                            {!(c.needsAddress && c.status === 'confirmed') && (
+                              <button
+                                type="button"
+                                onClick={() => undoClaim(c.claimToken)}
+                                className="text-ink/45 underline hover:text-brick"
+                              >
+                                {c.needsAddress ? 'desistir' : 'desmarcar'}
+                              </button>
+                            )}
+                          </span>
                         </li>
                       ))}
                     </ul>
-                    {myClaims.some((c) => c.needsAddress) && !justReservedTitle && (
+                    {myClaims.some((c) => c.needsAddress && c.status !== 'expired') && !justReservedTitle && (
                       <div className="mt-3">
                         <AddressBox address={deliveryAddress} copiedLabel={copiedLabel} onCopy={copyText} />
                       </div>
@@ -650,6 +718,43 @@ export function GiftRegistry({
             )}
           </div>
         </div>
+      </div>
+    </div>
+  );
+}
+
+function ReservationHelp({
+  token,
+  expiresAt,
+  copiedLabel,
+  onCopy,
+  onConfirm,
+}: {
+  token: string;
+  expiresAt: string | null;
+  copiedLabel: string | null;
+  onCopy: (text: string, tag: string) => void;
+  onConfirm: () => void;
+}) {
+  const link = typeof window !== 'undefined' ? `${window.location.origin}/presentes?reserva=${encodeURIComponent(token)}` : '';
+  return (
+    <div className="mb-4 rounded-xl border border-ink/12 bg-cream/60 p-4 text-left text-sm">
+      <p className="font-semibold text-ink">⏳ Falta só confirmar a compra</p>
+      <p className="mt-1 text-xs leading-relaxed text-ink/70">
+        A reserva vale {expiresAt ? `até ${formatWhen(expiresAt)}` : `por ${HOLD_HOURS}h`}. Se não confirmar até lá, o
+        presente volta para a lista. Vai comprar em outro aparelho? Guarde este link para confirmar por lá.
+      </p>
+      <div className="mt-2.5 flex flex-wrap gap-2">
+        <button type="button" onClick={onConfirm} className="rounded-full bg-brick px-3.5 py-1.5 text-xs font-semibold text-cream hover:bg-wine">
+          Já comprei ✓
+        </button>
+        <button
+          type="button"
+          onClick={() => onCopy(link, 'confirm-link')}
+          className="rounded-full border border-ink/20 px-3.5 py-1.5 text-xs font-semibold text-ink hover:border-brick hover:text-brick"
+        >
+          {copiedLabel === 'confirm-link' ? 'Link copiado ✓' : 'Copiar link de confirmação'}
+        </button>
       </div>
     </div>
   );

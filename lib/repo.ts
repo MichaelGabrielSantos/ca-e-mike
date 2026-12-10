@@ -91,6 +91,24 @@ export interface GiftItemRecord {
   sortOrder: number;
 }
 
+/**
+ * Reserva de produto (comprar na loja) segura o item por HOLD_HOURS.
+ * Se a pessoa não confirmar "já comprei" nesse prazo, a reserva expira e o item volta para a lista.
+ * Cotas via Pix e Pix simbólico já nascem confirmados (o aviso vem depois do pagamento).
+ */
+export const HOLD_HOURS = 48;
+
+export type ClaimStatus = 'confirmed' | 'pending' | 'expired';
+
+function claimStatus(confirmedAt: string | Date | null, createdAt: string | Date): {
+  status: ClaimStatus;
+  expiresAt: string | null;
+} {
+  if (confirmedAt) return { status: 'confirmed', expiresAt: null };
+  const expires = new Date(new Date(createdAt).getTime() + HOLD_HOURS * 3600_000);
+  return { status: expires.getTime() > Date.now() ? 'pending' : 'expired', expiresAt: expires.toISOString() };
+}
+
 export interface GiftClaimRecord {
   id: number;
   claimToken: string;
@@ -98,6 +116,8 @@ export interface GiftClaimRecord {
   giftTitle: string | null;
   giftKind: GiftKind | 'symbolic_pix';
   mode: ClaimMode | null;
+  status: ClaimStatus;
+  expiresAt: string | null;
   inviteCode: string | null;
   inviteLabel: string | null;
   guestName: string;
@@ -527,8 +547,10 @@ export async function listPublicGifts(): Promise<GiftItemRecord[]> {
   const rows = (await sql()`
     SELECT
       g.*,
-      COALESCE((SELECT SUM(c.quantity)::int FROM gift_claims c WHERE c.gift_id = g.id AND c.mode IS DISTINCT FROM 'full'), 0) AS claimed_slots,
-      (SELECT count(*)::int FROM gift_claims c WHERE c.gift_id = g.id AND c.mode = 'full') AS full_claims
+      COALESCE((SELECT SUM(c.quantity)::int FROM gift_claims c WHERE c.gift_id = g.id AND c.mode IS DISTINCT FROM 'full'
+        AND (c.confirmed_at IS NOT NULL OR c.created_at > now() - make_interval(hours => ${HOLD_HOURS}))), 0) AS claimed_slots,
+      (SELECT count(*)::int FROM gift_claims c WHERE c.gift_id = g.id AND c.mode = 'full'
+        AND (c.confirmed_at IS NOT NULL OR c.created_at > now() - make_interval(hours => ${HOLD_HOURS}))) AS full_claims
     FROM gifts g
     WHERE g.active = true
     ORDER BY g.sort_order ASC, g.id ASC
@@ -541,8 +563,10 @@ export async function listAllGiftsAdmin(): Promise<GiftItemRecord[]> {
   const rows = (await sql()`
     SELECT
       g.*,
-      COALESCE((SELECT SUM(c.quantity)::int FROM gift_claims c WHERE c.gift_id = g.id AND c.mode IS DISTINCT FROM 'full'), 0) AS claimed_slots,
-      (SELECT count(*)::int FROM gift_claims c WHERE c.gift_id = g.id AND c.mode = 'full') AS full_claims
+      COALESCE((SELECT SUM(c.quantity)::int FROM gift_claims c WHERE c.gift_id = g.id AND c.mode IS DISTINCT FROM 'full'
+        AND (c.confirmed_at IS NOT NULL OR c.created_at > now() - make_interval(hours => ${HOLD_HOURS}))), 0) AS claimed_slots,
+      (SELECT count(*)::int FROM gift_claims c WHERE c.gift_id = g.id AND c.mode = 'full'
+        AND (c.confirmed_at IS NOT NULL OR c.created_at > now() - make_interval(hours => ${HOLD_HOURS}))) AS full_claims
     FROM gifts g
     ORDER BY g.sort_order ASC, g.id ASC
   `) as GiftRow[];
@@ -699,6 +723,8 @@ export type ClaimGiftResult =
       amountCents: number;
       /** Reservou algo para comprar na loja: a tela mostra o endereço de entrega. */
       needsAddress: boolean;
+      /** Reserva de loja: até quando vale sem confirmar "já comprei" */
+      expiresAt: string | null;
     }
   | { ok: false; status: number; error: string };
 
@@ -735,10 +761,10 @@ export async function claimGift(params: {
   if (params.giftId === null) {
     const cents = Math.min(5_000_000, Math.max(0, Math.round((Number(params.symbolicAmountReais) || 0) * 100)));
     await sql()`
-      INSERT INTO gift_claims (claim_token, gift_id, invite_code, guest_name, quantity, amount_cents, note)
-      VALUES (${claimToken}, NULL, ${identity.inviteCode}, ${identity.guestName}, 1, ${cents}, ${note})
+      INSERT INTO gift_claims (claim_token, gift_id, invite_code, guest_name, quantity, amount_cents, note, confirmed_at)
+      VALUES (${claimToken}, NULL, ${identity.inviteCode}, ${identity.guestName}, 1, ${cents}, ${note}, now())
     `;
-    return { ok: true, claimToken, giftId: null, quantity: 1, amountCents: cents, needsAddress: false };
+    return { ok: true, claimToken, giftId: null, quantity: 1, amountCents: cents, needsAddress: false, expiresAt: null };
   }
 
   // Caso 2: cota(s) via Pix ou reserva de produto
@@ -774,14 +800,17 @@ export async function claimGift(params: {
   const rule = kind === 'quota' ? 'free' : mode === 'full' ? 'single' : 'fits';
 
   const insertClaim = (q: ReturnType<typeof sql>) => q`
-    INSERT INTO gift_claims (claim_token, gift_id, invite_code, guest_name, quantity, amount_cents, note, mode)
-    SELECT ${claimToken}, g.id, ${identity.inviteCode}, ${identity.guestName}, ${qty}, ${amountCents}, ${note}, ${mode}
+    INSERT INTO gift_claims (claim_token, gift_id, invite_code, guest_name, quantity, amount_cents, note, mode, confirmed_at)
+    SELECT ${claimToken}, g.id, ${identity.inviteCode}, ${identity.guestName}, ${qty}, ${amountCents}, ${note}, ${mode},
+           CASE WHEN ${needsAddress} THEN NULL ELSE now() END
     FROM gifts g
     CROSS JOIN LATERAL (
       SELECT
         COALESCE(SUM(c.quantity) FILTER (WHERE c.mode IS DISTINCT FROM 'full'), 0)::int AS used,
         count(*) FILTER (WHERE c.mode = 'full')::int AS fulls
-      FROM gift_claims c WHERE c.gift_id = g.id
+      FROM gift_claims c
+      WHERE c.gift_id = g.id
+        AND (c.confirmed_at IS NOT NULL OR c.created_at > now() - make_interval(hours => ${HOLD_HOURS}))
     ) u
     WHERE g.id = ${giftId}
       AND g.active = true
@@ -791,10 +820,10 @@ export async function claimGift(params: {
         OR (${rule} = 'single' AND u.fulls = 0 AND u.used < g.total_slots)
         OR (${rule} = 'fits' AND u.fulls = 0 AND u.used + ${qty} <= g.total_slots)
       )
-    RETURNING id
+    RETURNING id, created_at
   `;
 
-  let inserted: { id: number }[] = [];
+  let inserted: { id: number; created_at: string | Date }[] = [];
   if (rule === 'free') {
     inserted = (await insertClaim(sql())) as typeof inserted;
   } else {
@@ -823,7 +852,8 @@ export async function claimGift(params: {
     return { ok: false, status: 409, error };
   }
 
-  return { ok: true, claimToken, giftId, quantity: qty, amountCents, needsAddress };
+  const expiresAt = needsAddress ? claimStatus(null, inserted[0].created_at).expiresAt : null;
+  return { ok: true, claimToken, giftId, quantity: qty, amountCents, needsAddress, expiresAt };
 }
 
 /** Lista as reservas feitas pelo próprio convidado (por tokens salvos ou pelo código do convite dele). */
@@ -835,7 +865,7 @@ export async function listOwnClaims(opts: { inviteCode?: string; claimTokens?: s
   if (!code && tokens.length === 0) return [];
 
   const rows = (await sql()`
-    SELECT c.claim_token, c.gift_id, c.quantity, c.amount_cents, c.created_at, c.mode, g.kind AS gift_kind,
+    SELECT c.claim_token, c.gift_id, c.quantity, c.amount_cents, c.created_at, c.confirmed_at, c.mode, g.kind AS gift_kind,
            g.title AS gift_title
     FROM gift_claims c
     LEFT JOIN gifts g ON g.id = c.gift_id
@@ -848,6 +878,7 @@ export async function listOwnClaims(opts: { inviteCode?: string; claimTokens?: s
     quantity: number;
     amount_cents: number;
     created_at: string | Date;
+    confirmed_at: string | Date | null;
     mode: string | null;
     gift_kind: string | null;
     gift_title: string | null;
@@ -860,10 +891,93 @@ export async function listOwnClaims(opts: { inviteCode?: string; claimTokens?: s
     mode: (r.mode === 'full' || r.mode === 'quota' ? r.mode : null) as ClaimMode | null,
     /** Reserva de algo a comprar na loja (precisa do endereço de entrega) */
     needsAddress: r.gift_kind === 'product' || r.mode === 'full',
+    ...claimStatus(r.confirmed_at, r.created_at),
     quantity: r.quantity,
     amountCents: r.amount_cents,
     createdAt: iso(r.created_at),
   }));
+}
+
+export type ConfirmResult = { ok: true } | { ok: false; status: number; error: string };
+
+/**
+ * Marca uma reserva de loja como "já comprei". Se a reserva já tinha expirado, só confirma
+ * se o item continuar livre (ninguém reservou no meio tempo), para não gerar presente repetido.
+ */
+async function confirmClaimWhere(by: { token?: string; id?: number }): Promise<ConfirmResult> {
+  await ensureSchema();
+  const token = by.token ?? null;
+  const id = by.id ?? null;
+
+  const run = (q: ReturnType<typeof sql>) => q`
+    UPDATE gift_claims c SET confirmed_at = now()
+    FROM gifts g
+    WHERE c.gift_id = g.id
+      AND (c.claim_token = ${token} OR c.id = ${id})
+      AND c.confirmed_at IS NULL
+      AND (
+        c.created_at > now() - make_interval(hours => ${HOLD_HOURS})
+        OR (
+          c.mode = 'full'
+          AND NOT EXISTS (
+            SELECT 1 FROM gift_claims o
+            WHERE o.gift_id = g.id AND o.id <> c.id AND o.mode = 'full'
+              AND (o.confirmed_at IS NOT NULL OR o.created_at > now() - make_interval(hours => ${HOLD_HOURS}))
+          )
+          AND COALESCE((
+            SELECT SUM(o.quantity) FROM gift_claims o
+            WHERE o.gift_id = g.id AND o.mode IS DISTINCT FROM 'full'
+              AND (o.confirmed_at IS NOT NULL OR o.created_at > now() - make_interval(hours => ${HOLD_HOURS}))
+          ), 0) < g.total_slots
+        )
+        OR (
+          c.mode IS NULL AND g.kind = 'product'
+          AND COALESCE((
+            SELECT SUM(o.quantity) FROM gift_claims o
+            WHERE o.gift_id = g.id AND o.id <> c.id
+              AND (o.confirmed_at IS NOT NULL OR o.created_at > now() - make_interval(hours => ${HOLD_HOURS}))
+          ), 0) + c.quantity <= g.total_slots
+        )
+      )
+    RETURNING c.id
+  `;
+
+  let updated: { id: number }[] = [];
+  for (let attempt = 0; attempt < 4; attempt++) {
+    try {
+      const q = sql();
+      const [rows] = await q.transaction([run(q)], { isolationLevel: 'Serializable' });
+      updated = rows as typeof updated;
+      break;
+    } catch (err) {
+      if ((err as { code?: string }).code !== '40001' || attempt === 3) throw err;
+      await new Promise((r) => setTimeout(r, 40 + Math.random() * 80));
+    }
+  }
+  if (updated[0]) return { ok: true };
+
+  const existing = (await sql()`
+    SELECT confirmed_at FROM gift_claims WHERE claim_token = ${token} OR id = ${id}
+  `) as { confirmed_at: string | Date | null }[];
+  if (!existing[0]) return { ok: false, status: 404, error: 'Reserva não encontrada.' };
+  if (existing[0].confirmed_at) return { ok: true }; // já estava confirmada
+  return {
+    ok: false,
+    status: 409,
+    error: 'Sua reserva tinha expirado e outra pessoa escolheu esse presente no meio tempo. Fala com os noivos pra gente acertar 🙂',
+  };
+}
+
+export function confirmOwnClaim(claimToken: string): Promise<ConfirmResult> {
+  if (typeof claimToken !== 'string' || claimToken.length < 20 || claimToken.length > 64) {
+    return Promise.resolve({ ok: false, status: 400, error: 'Reserva inválida.' });
+  }
+  return confirmClaimWhere({ token: claimToken });
+}
+
+export function confirmClaimAdmin(id: number): Promise<ConfirmResult> {
+  if (!Number.isInteger(id) || id <= 0) return Promise.resolve({ ok: false, status: 400, error: 'Registro inválido.' });
+  return confirmClaimWhere({ id });
 }
 
 export async function cancelOwnClaim(claimToken: string): Promise<boolean> {
@@ -889,6 +1003,7 @@ export async function listGiftClaimsAdmin(): Promise<GiftClaimRecord[]> {
       c.amount_cents,
       c.note,
       c.mode,
+      c.confirmed_at,
       c.created_at
     FROM gift_claims c
     LEFT JOIN gifts g ON g.id = c.gift_id
@@ -907,11 +1022,13 @@ export async function listGiftClaimsAdmin(): Promise<GiftClaimRecord[]> {
     amount_cents: number;
     note: string | null;
     mode: string | null;
+    confirmed_at: string | Date | null;
     created_at: string | Date;
   }[];
 
   return rows.map((r) => ({
     id: r.id,
+    ...claimStatus(r.confirmed_at, r.created_at),
     claimToken: r.claim_token,
     giftId: r.gift_id,
     giftTitle: r.gift_title,
