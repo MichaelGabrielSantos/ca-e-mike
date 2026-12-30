@@ -330,6 +330,15 @@ export function GiftRegistry({
         </div>
       ) : (
         <>
+          {deliveryAddress && (
+            <p className="mb-3 text-center text-xs text-ink-soft">
+              📦 Vai mandar pela loja?{' '}
+              <a href="#endereco" className="font-semibold text-brick underline underline-offset-4 hover:text-wine">
+                Ver nosso endereço de entrega ↓
+              </a>
+            </p>
+          )}
+
           {available.length === 0 && !pix?.key ? (
             <p className="rounded-2xl border border-dashed border-ink/15 bg-[#fbf5ec] px-4 py-6 text-center text-sm text-ink-soft">
               {emptyText}
@@ -371,6 +380,18 @@ export function GiftRegistry({
             </button>
           </div>
 
+          {deliveryAddress && (
+            <section id="endereco" aria-label="Endereço de entrega" className="mt-6 scroll-mt-20">
+              <AddressBox
+                address={deliveryAddress}
+                highlight
+                hint="Comprou numa loja? É só mandar entregue aqui. Antes, marque o presente na lista pra ninguém repetir."
+                copiedLabel={copiedLabel}
+                onCopy={copyText}
+              />
+            </section>
+          )}
+
           {externalListUrl && (
             <div className="pt-4 text-center">
               <a
@@ -392,7 +413,7 @@ export function GiftRegistry({
               onUndo={undoClaim}
               onPay={(t) => void retryCard(t)}
             >
-              {hasStoreReservation && <AddressBox address={deliveryAddress} copiedLabel={copiedLabel} onCopy={copyText} />}
+              {hasStoreReservation && !deliveryAddress && <AddressBox address={null} copiedLabel={copiedLabel} onCopy={copyText} />}
             </MyClaims>
           )}
         </>
@@ -771,7 +792,7 @@ function ClaimSheet({
               <>
                 <p className="rounded-2xl bg-cream/80 px-4 py-3 text-xs leading-relaxed text-ink ring-1 ring-ink/8">
                   <strong>Marque aqui antes de comprar</strong>, por favor: assim o presente fica no seu nome e ninguém compra
-                  repetido. Depois mostramos o endereço de entrega, e você tem {HOLD_HOURS}h para confirmar a compra.
+                  repetido. Depois você tem {HOLD_HOURS}h para confirmar a compra.
                 </p>
                 {gift.storeLinks.length > 0 && (
                   <div>
@@ -793,6 +814,9 @@ function ClaimSheet({
                     </div>
                     <p className="mt-1.5 text-[0.7rem] text-ink/50">Os links são referência: pode comprar em outra loja.</p>
                   </div>
+                )}
+                {deliveryAddress && (
+                  <AddressBox address={deliveryAddress} copiedLabel={copiedLabel} onCopy={onCopy} />
                 )}
               </>
             )}
@@ -1084,24 +1108,31 @@ function ReservationHelp({
 function AddressBox({
   address,
   highlight = false,
+  hint,
   copiedLabel,
   onCopy,
 }: {
   address: string | null;
   highlight?: boolean;
+  hint?: string;
   copiedLabel: string | null;
   onCopy: (text: string, tag: string) => void;
 }) {
   return (
     <div className={`rounded-xl border p-4 text-left text-sm ${highlight ? 'border-brick/30 bg-[#fdf8f1]' : 'border-ink/12 bg-[#fdf8f1]'}`}>
       <p className="font-semibold text-ink">📦 Endereço para entrega</p>
+      {hint && <p className="mt-0.5 text-xs leading-relaxed text-ink-soft">{hint}</p>}
       {address ? (
         <>
-          <p className="mt-1.5 whitespace-pre-line text-ink/80">{address}</p>
+          <p className="mt-2 rounded-lg bg-cream/80 px-3 py-2.5 whitespace-pre-line text-ink ring-1 ring-ink/8 select-all">{address}</p>
           <button
             type="button"
             onClick={() => onCopy(address, 'address')}
-            className="mt-2.5 rounded-full border border-ink/20 px-3 py-1 text-xs font-semibold text-ink hover:border-brick hover:text-brick"
+            className={`mt-2.5 inline-flex min-h-10 items-center rounded-full px-4 py-1.5 text-xs font-semibold transition-colors ${
+              copiedLabel === 'address'
+                ? 'bg-emerald-700 text-cream'
+                : 'border border-ink/20 text-ink hover:border-brick hover:text-brick'
+            }`}
           >
             {copiedLabel === 'address' ? 'Copiado ✓' : 'Copiar endereço'}
           </button>

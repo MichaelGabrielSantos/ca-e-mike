@@ -99,8 +99,8 @@ export function SettingsForm({ settings }: { settings: Settings }) {
 
       <h3 className="font-serif text-xl text-ink">Endereço de entrega dos presentes</h3>
       <p className="mt-0.5 text-xs text-ink/60">
-        Para quem comprar um produto na loja. Por segurança, só aparece para quem marcou um produto na lista
-        (não fica visível para qualquer visitante).
+        Para quem comprar um produto na loja. Fica visível na página da lista de presentes (/presentes), com botão
+        de copiar, para quem tiver o link. Não aparece no convite.
       </p>
       <textarea
         id="deliveryAddress"

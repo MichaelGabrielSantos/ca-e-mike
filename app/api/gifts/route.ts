@@ -42,10 +42,8 @@ export async function GET(req: Request) {
       myClaims,
       /** Pagamento com cartão (Mercado Pago) disponível? */
       card: mercadoPagoEnabled(),
-      // Endereço só para quem tem reserva de produto neste aparelho/convite (não fica público)
-      deliveryAddress: myClaims.some((c) => c.needsAddress && c.status !== 'expired')
-        ? settings.deliveryAddress || null
-        : null,
+      // Endereço de entrega visível para quem tem o link da lista (decisão dos noivos: evita dúvida)
+      deliveryAddress: settings.deliveryAddress || null,
     });
   } catch (err) {
     if (err instanceof DbNotConfiguredError) {
