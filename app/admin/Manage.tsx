@@ -213,7 +213,7 @@ export function InviteManager({
     return invites.filter((inv) => {
       if (filter === 'pending' && inv.responded) return false;
       if (filter === 'responded' && !inv.responded) return false;
-      if (filter === 'unsent' && inv.inviteSentAt) return false;
+      if (filter === 'unsent' && (inv.inviteSentAt || inv.responded)) return false;
       if (!term) return true;
       return (
         inv.label.toLowerCase().includes(term) ||
@@ -225,7 +225,7 @@ export function InviteManager({
 
   const respondedCount = invites.filter((i) => i.responded).length;
   const pendingCount = invites.length - respondedCount;
-  const unsentCount = invites.filter((i) => !i.inviteSentAt).length;
+  const unsentCount = invites.filter((i) => !i.inviteSentAt && !i.responded).length;
 
   return (
     <div className="rounded-2xl bg-[#fdf8f1] p-5 ring-1 ring-ink/5">
@@ -500,7 +500,7 @@ export function InviteManager({
                         >
                           📨 enviado {new Date(inv.inviteSentAt).toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' })}
                         </span>
-                      ) : (
+                      ) : inv.responded ? null : (
                         <span className="rounded-full bg-ink/6 px-2.5 py-0.5 text-xs text-ink/55">convite não enviado</span>
                       )}
                       {inv.giftsCount > 0 && (

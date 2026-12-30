@@ -40,7 +40,8 @@ export function SendCenter({
     fillMessage(messages[kind], { nome: inv.label, link: linkFor(inv, kind) });
 
   const counts = {
-    invite: invites.filter((i) => !i.inviteSentAt).length,
+    // quem já respondeu recebeu o link, mesmo sem ter sido marcado (convites antigos)
+    invite: invites.filter((i) => !i.inviteSentAt && !i.responded).length,
     reminder: invites.filter((i) => i.inviteSentAt && !i.responded && !i.reminderSentAt).length,
     gifts: invites.filter((i) => i.giftsSentAt).length,
   };
@@ -163,7 +164,7 @@ function QueueSender({
   const queue = useMemo(() => {
     const base = invites
       .filter((i) =>
-        kind === 'invite' ? !i.inviteSentAt : Boolean(i.inviteSentAt) && !i.responded && !i.reminderSentAt,
+        kind === 'invite' ? !i.inviteSentAt && !i.responded : Boolean(i.inviteSentAt) && !i.responded && !i.reminderSentAt,
       )
       .filter((i) => !done.includes(i.code))
       .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
