@@ -374,7 +374,7 @@ function GiftForm({ gift, onDone }: { gift?: AdminGiftItem; onDone?: () => void 
             </label>
             <input
               id={`${idp}img`}
-              value={imageUrl.startsWith('data:') ? '' : imageUrl}
+              value={imageUrl.startsWith('data:') || imageUrl.startsWith('/api/gifts/image/') ? '' : imageUrl}
               onChange={(e) => {
                 setImageUrl(e.target.value);
                 setImageTouched(true);
@@ -587,7 +587,7 @@ function GiftRow({
       <div className="h-20 w-20 shrink-0 overflow-hidden rounded-xl bg-white ring-1 ring-ink/10">
         {g.imageUrl ? (
           // eslint-disable-next-line @next/next/no-img-element
-          <img src={g.imageUrl} alt="" className="h-full w-full object-contain" />
+          <img src={g.imageUrl} alt="" loading="lazy" decoding="async" className="h-full w-full object-contain" />
         ) : (
           <span className="grid h-full w-full place-items-center text-2xl" title="Sem foto">
             {g.emoji || '🎁'}

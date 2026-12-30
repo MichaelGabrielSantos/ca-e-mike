@@ -41,11 +41,16 @@ const nextConfig: NextConfig = {
         headers: [{ key: 'X-Robots-Tag', value: 'noindex, nofollow' }],
       },
       {
-        source: '/api/:path*',
+        // Fotos dos presentes têm cache próprio (link versionado); o resto da API nunca é cacheado.
+        source: '/api/:path((?!gifts/image/).*)',
         headers: [
           { key: 'Cache-Control', value: 'no-store' },
           { key: 'X-Robots-Tag', value: 'noindex' },
         ],
+      },
+      {
+        source: '/api/gifts/image/:path*',
+        headers: [{ key: 'X-Robots-Tag', value: 'noindex' }],
       },
     ];
   },

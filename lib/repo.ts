@@ -661,7 +661,13 @@ function isExhausted(g: GiftItemRecord & { fullTaken: boolean }): boolean {
 async function selectGifts(onlyActive: boolean): Promise<GiftRow[]> {
   return (await sql()`
     SELECT
-      g.*,
+      g.id, g.title, g.description, g.kind, g.price_cents, g.total_slots, g.target_cents,
+      g.product_url, g.store_links, g.emoji, g.active, g.sort_order,
+      -- Foto enviada pelo painel fica no banco em base64: a lista leva só um link curto
+      -- (com versão), e cada imagem é baixada à parte, com cache, quando o card aparece.
+      CASE WHEN g.image_url LIKE 'data:%'
+        THEN '/api/gifts/image/' || g.id || '?v=' || left(md5(g.image_url), 12)
+        ELSE g.image_url END AS image_url,
       COALESCE((SELECT SUM(c.quantity)::int FROM gift_claims c WHERE c.gift_id = g.id AND c.mode IS DISTINCT FROM 'full'
         AND (c.confirmed_at IS NOT NULL OR c.hold_until > now())), 0) AS claimed_slots,
       (SELECT count(*)::int FROM gift_claims c WHERE c.gift_id = g.id AND c.mode = 'full'
@@ -743,9 +749,11 @@ function giftFields(input: GiftInput) {
   return { kind, priceCents: price, totalSlots: count, targetCents: total, storeLinks };
 }
 
+const GIFT_IMAGE_PATH = '/api/gifts/image/';
+
 function sanitizeImageInput(raw?: string): string | null {
   const s = (raw ?? '').trim();
-  if (!s) return null;
+  if (!s || s.startsWith(GIFT_IMAGE_PATH)) return null;
   if (/^data:image\/(webp|jpeg|jpg|png|gif);base64,/i.test(s)) {
     if (s.length > 700_000) throw new Error('A imagem enviada é muito grande. Tente uma imagem menor.');
     return s;
@@ -754,6 +762,16 @@ function sanitizeImageInput(raw?: string): string | null {
     return s.slice(0, 1000);
   }
   return null;
+}
+
+/** Foto guardada no banco (data URL), decodificada para servir como arquivo. */
+export async function getGiftImage(id: number): Promise<{ type: string; data: Buffer } | null> {
+  if (!Number.isInteger(id) || id <= 0) return null;
+  await ensureSchema();
+  const rows = (await sql()`SELECT image_url FROM gifts WHERE id = ${id}`) as { image_url: string | null }[];
+  const m = rows[0]?.image_url?.match(/^data:(image\/(?:webp|jpeg|jpg|png|gif));base64,(.+)$/i);
+  if (!m) return null;
+  return { type: m[1].toLowerCase().replace('jpg', 'jpeg'), data: Buffer.from(m[2], 'base64') };
 }
 
 function cleanTitle(raw: string): string {
@@ -832,7 +850,9 @@ export async function updateGift(id: number, input: GiftInput): Promise<void> {
   const description = input.description?.trim().slice(0, 300) || null;
   const productUrl = f.storeLinks[0]?.url ?? null;
 
-  let imageUrl = input.imageUrl === undefined ? cur.image_url : sanitizeImageInput(input.imageUrl);
+  // O link interno (/api/gifts/image/…) é só a forma de exibir a foto já guardada: mantém.
+  const keepImage = input.imageUrl === undefined || input.imageUrl.trim().startsWith(GIFT_IMAGE_PATH);
+  let imageUrl = keepImage ? cur.image_url : sanitizeImageInput(input.imageUrl);
   if (!imageUrl && input.imageUrl === undefined && productUrl) {
     const scraped = await scrapeProductPreview(productUrl);
     if (scraped.imageUrl) imageUrl = scraped.imageUrl.slice(0, 1000);

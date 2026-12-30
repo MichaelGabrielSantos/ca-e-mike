@@ -436,7 +436,7 @@ function GiftCard({ gift: g, onChoose }: { gift: PublicGift; onChoose: () => voi
       <button type="button" onClick={onChoose} className="relative block aspect-square w-full bg-white" aria-label={`Ver ${g.title}`}>
         {g.imageUrl ? (
           // eslint-disable-next-line @next/next/no-img-element
-          <img src={g.imageUrl} alt={g.title} loading="lazy" className="h-full w-full object-contain p-2" />
+          <img src={g.imageUrl} alt={g.title} loading="lazy" decoding="async" className="h-full w-full object-contain p-2" />
         ) : (
           <span className="grid h-full w-full place-items-center bg-[#f3e6d4] text-5xl">{g.emoji || '🎁'}</span>
         )}
@@ -644,7 +644,7 @@ function ClaimSheet({
             <div className="h-16 w-16 shrink-0 overflow-hidden rounded-xl bg-white ring-1 ring-ink/10">
               {gift.imageUrl ? (
                 // eslint-disable-next-line @next/next/no-img-element
-                <img src={gift.imageUrl} alt="" className="h-full w-full object-contain p-1" />
+                <img src={gift.imageUrl} alt="" decoding="async" className="h-full w-full object-contain p-1" />
               ) : (
                 <span className="grid h-full w-full place-items-center text-2xl">{gift.emoji || '🎁'}</span>
               )}
