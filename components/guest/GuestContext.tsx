@@ -12,6 +12,9 @@ export interface GuestInvite {
   maxCompanions: number;
 }
 
+/** unknown = ainda carregando · pending = não respondeu · yes/no = já respondeu */
+export type RsvpStatus = 'unknown' | 'pending' | 'yes' | 'no';
+
 export interface PublicPixInfo {
   key: string;
   receiverName: string;
@@ -26,6 +29,8 @@ interface GuestContextValue {
   pix: PublicPixInfo | null;
   editToken: string | null;
   guestDisplayName: string | null;
+  rsvpStatus: RsvpStatus;
+  setRsvpStatus: (s: RsvpStatus) => void;
   setGuestRsvpName: (name: string) => void;
   saveEditToken: (token: string) => void;
   applyInviteCode: (code: string) => Promise<{ ok: boolean; error?: string }>;
@@ -39,6 +44,8 @@ const GuestContext = createContext<GuestContextValue>({
   pix: null,
   editToken: null,
   guestDisplayName: null,
+  rsvpStatus: 'unknown',
+  setRsvpStatus: () => {},
   setGuestRsvpName: () => {},
   saveEditToken: () => {},
   applyInviteCode: async () => ({ ok: false }),
@@ -80,12 +87,17 @@ export function GuestProvider({ children }: { children: ReactNode }) {
   const [pix, setPix] = useState<PublicPixInfo | null>(null);
   const [editToken, setEditToken] = useState<string | null>(null);
   const [rsvpName, setRsvpName] = useState<string | null>(null);
+  const [rsvpStatus, setRsvpStatus] = useState<RsvpStatus>('unknown');
 
   const loadConfig = useCallback(async (codeToUse: string) => {
     const clean = codeToUse.trim().toLowerCase().replace(/[^a-z0-9]/g, '');
-    const res = await fetch(`/api/config${clean ? `?convite=${encodeURIComponent(clean)}` : ''}`);
+    const token = safeLocal.get(RSVP_TOKEN_KEY);
+    const res = await fetch(`/api/config${clean ? `?convite=${encodeURIComponent(clean)}` : ''}`, {
+      headers: token ? { 'x-edit-token': token } : undefined,
+    });
     if (!res.ok) return null;
     const data = await res.json();
+    setRsvpStatus(data.rsvp ? (data.rsvp.attending ? 'yes' : 'no') : 'pending');
     setRsvpOpen(Boolean(data.rsvpOpen ?? true));
     setMaxCompanions(Number(data.maxCompanions ?? 0));
     setPix(data.pix ?? null);
@@ -109,9 +121,10 @@ export function GuestProvider({ children }: { children: ReactNode }) {
 
     (async () => {
       try {
-        await loadConfig(activeCode);
+        const data = await loadConfig(activeCode);
+        if (!data && !cancelled) setRsvpStatus('pending');
       } catch {
-        /* segue com padrão */
+        if (!cancelled) setRsvpStatus('pending');
       } finally {
         if (!cancelled) setReady(true);
       }
@@ -173,6 +186,8 @@ export function GuestProvider({ children }: { children: ReactNode }) {
         pix,
         editToken,
         guestDisplayName,
+        rsvpStatus,
+        setRsvpStatus,
         setGuestRsvpName: setRsvpName,
         saveEditToken,
         applyInviteCode,

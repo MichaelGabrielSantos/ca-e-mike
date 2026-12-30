@@ -3,6 +3,7 @@ import { isAdmin, adminConfig } from '@/lib/auth';
 import { isDbConfigured } from '@/lib/db';
 import {
   computeStats,
+  effectiveMessages,
   getSettings,
   listAllGiftsAdmin,
   listGiftClaimsAdmin,
@@ -10,11 +11,13 @@ import {
   listRsvps,
 } from '@/lib/repo';
 import { formatBRL } from '@/lib/rsvp';
+import { mercadoPagoEnabled } from '@/lib/mercadopago';
 import { wedding } from '@/content/wedding';
 import { LoginForm } from './LoginForm';
 import { RsvpTable } from './RsvpTable';
 import { SettingsForm, InviteManager } from './Manage';
 import { GiftAdminManager } from './GiftAdmin';
+import { SendCenter } from './SendCenter';
 import { logoutAction } from './actions';
 
 export const dynamic = 'force-dynamic';
@@ -35,6 +38,7 @@ export default async function AdminPage() {
     listGiftClaimsAdmin(),
   ]);
   const stats = computeStats(rsvps);
+  const messages = effectiveMessages(settings);
 
   const cards = [
     { label: 'Confirmados', value: stats.confirmed, hint: 'respostas "sim"' },
@@ -79,14 +83,32 @@ export default async function AdminPage() {
         <p className="font-serif text-3xl tabular-nums">{formatBRL(stats.estimatedTotal)}</p>
       </div>
 
-      {/* Convites Individuais + Configurações/Pix */}
-      <section className="mt-10 grid gap-6 lg:grid-cols-[1fr_1.7fr] lg:items-start">
-        <SettingsForm settings={settings} />
-        <InviteManager invites={invites} />
+      <nav className="sticky top-0 z-20 -mx-4 mt-8 flex gap-1 overflow-x-auto bg-cream/90 px-4 py-2 text-xs font-semibold backdrop-blur sm:-mx-6 sm:px-6">
+        {[
+          ['#envios', 'Envios'],
+          ['#convites', 'Convites'],
+          ['#respostas', 'Respostas'],
+          ['#presentes', 'Presentes'],
+          ['#config', 'Configurações'],
+        ].map(([href, label]) => (
+          <a key={href} href={href} className="shrink-0 rounded-full px-3 py-1.5 text-ink/70 ring-1 ring-ink/10 hover:text-brick hover:ring-brick">
+            {label}
+          </a>
+        ))}
+      </nav>
+
+      {/* Central de envios pelo WhatsApp */}
+      <section id="envios" className="mt-6 scroll-mt-16">
+        <SendCenter invites={invites} messages={messages} />
+      </section>
+
+      {/* Convites individuais */}
+      <section id="convites" className="mt-10 scroll-mt-16">
+        <InviteManager invites={invites} messages={messages} />
       </section>
 
       {/* Respostas detalhadas */}
-      <section className="mt-12">
+      <section id="respostas" className="mt-12 scroll-mt-16">
         <h2 className="font-serif text-2xl text-ink">
           Respostas de Presença <span className="text-ink/40">({stats.responses})</span>
         </h2>
@@ -94,8 +116,13 @@ export default async function AdminPage() {
       </section>
 
       {/* Gestão da Lista de Presentes e Cotas */}
-      <section className="mt-12">
-        <GiftAdminManager gifts={gifts} claims={giftClaims} />
+      <section id="presentes" className="mt-12 scroll-mt-16">
+        <GiftAdminManager gifts={gifts} claims={giftClaims} cardEnabled={mercadoPagoEnabled()} />
+      </section>
+
+      {/* Configurações e Pix */}
+      <section id="config" className="mt-12 max-w-2xl scroll-mt-16">
+        <SettingsForm settings={settings} />
       </section>
 
       <p className="mt-12 text-xs leading-relaxed text-ink/45">

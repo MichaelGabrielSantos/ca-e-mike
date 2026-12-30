@@ -279,6 +279,38 @@ body {
   animation: drop-in 0.9s var(--ease-paper) both;
   animation-delay: var(--d, 0s);
 }
+
+/* Folha de escolha de presente: sobe de baixo no celular, aparece suave no computador */
+@keyframes sheet-up {
+  from { transform: translateY(100%); }
+  to { transform: translateY(0); }
+}
+@keyframes sheet-pop {
+  from { opacity: 0; transform: translateY(12px) scale(0.98); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes backdrop-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+.sheet-in {
+  animation: sheet-up 0.38s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+@media (min-width: 640px) {
+  .sheet-in {
+    animation-name: sheet-pop;
+  }
+}
+.backdrop-in {
+  animation: backdrop-in 0.3s ease-out both;
+}
+@media (prefers-reduced-motion: reduce) {
+  .sheet-in,
+  .backdrop-in {
+    animation: none;
+  }
+}
+
 .anim-fade {
   animation: fade-up 0.8s var(--ease-paper) both;
   animation-delay: var(--d, 0s);

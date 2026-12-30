@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { DbNotConfiguredError } from '@/lib/db';
-import { getInvite, getSettings } from '@/lib/repo';
+import { getInvite, getOwnRsvp, getSettings } from '@/lib/repo';
 
 export const dynamic = 'force-dynamic';
 
@@ -15,7 +15,11 @@ export async function GET(req: Request) {
   try {
     const settings = await getSettings();
     const invite = code ? await getInvite(code) : null;
+    const token = req.headers.get('x-edit-token')?.trim() ?? '';
+    // Só diz SE respondeu (sim/não), nada mais. Para o site lembrar quem ainda precisa confirmar.
+    const own = token || invite ? await getOwnRsvp(token, invite?.code).catch(() => null) : null;
     return NextResponse.json({
+      rsvp: own ? { attending: own.attending } : null,
       rsvpOpen: settings.rsvpOpen,
       maxCompanions: invite ? invite.maxCompanions : settings.defaultMaxCompanions,
       invite: invite ? { code: invite.code, label: invite.label, maxCompanions: invite.maxCompanions } : null,
@@ -29,7 +33,7 @@ export async function GET(req: Request) {
     });
   } catch (err) {
     if (err instanceof DbNotConfiguredError) {
-      return NextResponse.json({ rsvpOpen: true, maxCompanions: 0, invite: null, pix: null, unavailable: true });
+      return NextResponse.json({ rsvpOpen: true, maxCompanions: 0, invite: null, pix: null, rsvp: null, unavailable: true });
     }
     console.error('[config]', err);
     return NextResponse.json({ error: 'Erro.' }, { status: 500 });

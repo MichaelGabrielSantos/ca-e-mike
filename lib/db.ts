@@ -49,6 +49,10 @@ async function createSchema(): Promise<void> {
     created_at     timestamptz NOT NULL DEFAULT now()
   )`;
   await q`ALTER TABLE invites ADD COLUMN IF NOT EXISTS phone text`;
+  // Central de envios: quando cada mensagem foi enviada pelo WhatsApp
+  await q`ALTER TABLE invites ADD COLUMN IF NOT EXISTS invite_sent_at timestamptz`;
+  await q`ALTER TABLE invites ADD COLUMN IF NOT EXISTS reminder_sent_at timestamptz`;
+  await q`ALTER TABLE invites ADD COLUMN IF NOT EXISTS gifts_sent_at timestamptz`;
 
   await q`CREATE TABLE IF NOT EXISTS rsvps (
     id              serial PRIMARY KEY,
@@ -83,6 +87,8 @@ async function createSchema(): Promise<void> {
     created_at      timestamptz NOT NULL DEFAULT now()
   )`;
   await q`ALTER TABLE gifts ADD COLUMN IF NOT EXISTS image_url text`;
+  // Valor total digitado pelos noivos para presentes divididos em cotas (ex.: R$ 1.000 em 10 cotas)
+  await q`ALTER TABLE gifts ADD COLUMN IF NOT EXISTS target_cents integer`;
   // Vários links de loja por presente: [{ label, url }]. Itens antigos herdam o product_url.
   await q`ALTER TABLE gifts ADD COLUMN IF NOT EXISTS store_links jsonb NOT NULL DEFAULT '[]'::jsonb`;
   await q`UPDATE gifts SET store_links = jsonb_build_array(jsonb_build_object('label', '', 'url', product_url))
@@ -111,6 +117,20 @@ async function createSchema(): Promise<void> {
     await q`ALTER TABLE gift_claims ADD COLUMN IF NOT EXISTS confirmed_at timestamptz`;
     await q`UPDATE gift_claims SET confirmed_at = created_at WHERE confirmed_at IS NULL`;
   }
+  // Reserva ativa = confirmada OU hold_until no futuro (loja: 48h; cartão: 1h esperando o pagamento).
+  // Na primeira vez, reservas pendentes antigas ganham o prazo de 48h que já valia para elas.
+  const hasHold = (await q`
+    SELECT 1 FROM information_schema.columns
+    WHERE table_name = 'gift_claims' AND column_name = 'hold_until'
+  `) as unknown[];
+  if (hasHold.length === 0) {
+    await q`ALTER TABLE gift_claims ADD COLUMN IF NOT EXISTS hold_until timestamptz`;
+    await q`UPDATE gift_claims SET hold_until = created_at + interval '48 hours'
+            WHERE confirmed_at IS NULL AND hold_until IS NULL`;
+  }
+  // 'pix' | 'card' (cotas e Pix livre); payment_ref = id do pagamento no Mercado Pago
+  await q`ALTER TABLE gift_claims ADD COLUMN IF NOT EXISTS payment_method text`;
+  await q`ALTER TABLE gift_claims ADD COLUMN IF NOT EXISTS payment_ref text`;
   await q`CREATE INDEX IF NOT EXISTS gift_claims_gift_idx ON gift_claims (gift_id)`;
   await q`CREATE INDEX IF NOT EXISTS gift_claims_invite_idx ON gift_claims (invite_code)`;
 

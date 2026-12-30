@@ -11,6 +11,12 @@ export function Rsvp() {
           <p className="eyebrow">{rsvp.eyebrow}</p>
           <h2 className="title relative mt-2">{rsvp.title}</h2>
           <p className="lead mx-auto mt-3 max-w-md">{rsvp.text}</p>
+          <a
+            href="#jantar"
+            className="mt-2 inline-block text-xs font-semibold text-brick underline decoration-wavy underline-offset-4 hover:text-wine"
+          >
+            Antes de confirmar, veja como funciona o jantar ↑
+          </a>
           {rsvp.deadline && (
             <p className="mt-3 inline-block rounded-full bg-paper px-4 py-1 text-xs font-semibold text-wine ring-1 ring-brick/20">
               Pedimos a gentileza de confirmar até {rsvp.deadline}

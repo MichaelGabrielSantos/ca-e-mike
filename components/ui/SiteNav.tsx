@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { wedding } from '@/content/wedding';
+import { useGuest } from '@/components/guest/GuestContext';
 
 const NAV_ITEMS = [
   { id: 'topo', label: 'Início' },
@@ -14,6 +15,8 @@ const NAV_ITEMS = [
 ] as const;
 
 export function SiteNav() {
+  const { rsvpStatus, rsvpOpen } = useGuest();
+  const responded = rsvpStatus === 'yes' || rsvpStatus === 'no';
   const [progress, setProgress] = useState(0);
   const [activeId, setActiveId] = useState<string>('topo');
   const [menuOpen, setMenuOpen] = useState(false);
@@ -44,7 +47,10 @@ export function SiteNav() {
       const rsvpVisible = rsvpRect
         ? rsvpRect.top < window.innerHeight * 0.8 && rsvpRect.bottom > 80
         : false;
-      setShowFloatingRsvp(scrollTop > 420 && !rsvpVisible && current !== 'rsvp');
+      // Barra aparece quando o botão de confirmar do topo já saiu da tela (ou nem coube nela)
+      const heroBtn = document.getElementById('hero-cta-button')?.getBoundingClientRect();
+      const heroCtaVisible = heroBtn ? heroBtn.bottom < window.innerHeight - 8 && heroBtn.top > 56 : scrollTop < 420;
+      setShowFloatingRsvp(!heroCtaVisible && !rsvpVisible && current !== 'rsvp');
     }
 
     function onScroll() {
@@ -74,6 +80,12 @@ export function SiteNav() {
       document.removeEventListener('focusout', onFocusOut);
     };
   }, []);
+
+  // O status chega depois da 1ª pintura: recalcula a barra sem esperar rolagem
+  useEffect(() => {
+    const t = setTimeout(() => window.dispatchEvent(new Event('scroll')), 50);
+    return () => clearTimeout(t);
+  }, [rsvpStatus]);
 
   return (
     <>
@@ -116,9 +128,13 @@ export function SiteNav() {
             <a
               href="#rsvp"
               onClick={() => setMenuOpen(false)}
-              className="inline-flex min-h-9 items-center rounded-full bg-brick px-3.5 py-1.5 text-xs font-semibold text-cream shadow-2xs transition-colors hover:bg-wine sm:px-4 sm:text-sm"
+              className={`inline-flex min-h-9 items-center rounded-full px-3.5 py-1.5 text-xs font-semibold shadow-2xs transition-colors sm:px-4 sm:text-sm ${
+                responded
+                  ? 'border border-emerald-800/25 bg-emerald-50 text-emerald-900 hover:border-emerald-800/50'
+                  : 'bg-brick text-cream hover:bg-wine'
+              }`}
             >
-              Confirmar presença
+              {rsvpStatus === 'yes' ? '✓ Confirmado' : rsvpStatus === 'no' ? 'Minha resposta' : 'Confirmar presença'}
             </a>
 
             <button
@@ -180,24 +196,33 @@ export function SiteNav() {
         </div>
       </nav>
 
-      {/* Botão persistente no celular quando o usuário está longe do RSVP */}
-      <div
-        className={`pointer-events-none fixed right-4 bottom-4 z-30 transition-all duration-300 sm:hidden ${
-          showFloatingRsvp && !typing && !menuOpen
-            ? 'translate-y-0 opacity-100'
-            : 'translate-y-6 opacity-0'
-        }`}
-        style={{ paddingBottom: 'env(safe-area-inset-bottom)' }}
-      >
-        <a
-          href="#rsvp"
-          tabIndex={showFloatingRsvp && !typing && !menuOpen ? 0 : -1}
-          className="pointer-events-auto inline-flex min-h-11 items-center gap-2 rounded-full border border-cream/30 bg-brick px-4 py-2.5 text-xs font-semibold text-cream shadow-[0_8px_22px_-6px_rgb(52_37_31/0.55)] active:scale-95"
-        >
-          <span>Confirmar presença</span>
-          <span aria-hidden="true">→</span>
-        </a>
-      </div>
+      {/* Barra fixa no celular para quem ainda não confirmou */}
+      {(() => {
+        const visible = showFloatingRsvp && !typing && !menuOpen && rsvpOpen && !responded && rsvpStatus !== 'unknown';
+        return (
+          <div
+            className={`pointer-events-none fixed inset-x-0 bottom-0 z-30 px-3 transition-all duration-300 sm:hidden ${
+              visible ? 'translate-y-0 opacity-100' : 'translate-y-8 opacity-0'
+            }`}
+            style={{ paddingBottom: 'max(0.75rem, env(safe-area-inset-bottom))' }}
+          >
+            <a
+              href="#rsvp"
+              tabIndex={visible ? 0 : -1}
+              aria-hidden={!visible}
+              className="pointer-events-auto flex min-h-13 items-center justify-between gap-3 rounded-2xl border border-cream/25 bg-brick py-2 pr-2 pl-4 text-cream shadow-[0_10px_28px_-8px_rgb(52_37_31/0.6)] active:scale-[0.98]"
+            >
+              <span className="text-[0.8rem] leading-tight">
+                <span className="block font-semibold">Você ainda não confirmou</span>
+                <span className="block opacity-80">leva menos de 1 minuto</span>
+              </span>
+              <span className="inline-flex shrink-0 items-center gap-1 rounded-xl bg-cream px-3.5 py-2 text-xs font-bold text-brick">
+                Confirmar <span aria-hidden="true">→</span>
+              </span>
+            </a>
+          </div>
+        );
+      })()}
     </>
   );
 }

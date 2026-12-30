@@ -37,6 +37,7 @@ Site convite digital desenvolvido em **Next.js 15 (App Router) + React 19 + Type
    - `ADMIN_PASSWORD`: senha de acesso ao painel `/admin` (mínimo de 8 caracteres).
    - `SESSION_SECRET`: chave aleatória longa (mínimo de 16 caracteres) para assinar o cookie de sessão.
    - `NEXT_PUBLIC_SITE_URL`: URL final do site (ex.: `https://ca-e-mike.vercel.app`).
+   - `MP_ACCESS_TOKEN` (opcional): ativa o pagamento de cotas no **cartão de crédito** pelo Mercado Pago. Sem ela, a lista funciona só com Pix e lojas.
 4. **Faça o deploy!** As tabelas do banco são criadas automaticamente na primeira requisição (ou executando `npm run db:setup`).
 
 ---
@@ -60,4 +61,20 @@ npm run dev
 - `npm test`: executa a suíte de testes automatizados (`node:test`).
 - `npm run typecheck`: valida a tipagem TypeScript sem emitir arquivos.
 - `npm run db:setup`: cria/atualiza as tabelas no banco Postgres configurado em `DATABASE_URL`.
+
+---
+
+## Lista de presentes e envios
+
+- **`/presentes`** não aparece no site principal: é enviada só para quem pede (o link leva o código do convite, então a pessoa nem precisa digitar o nome).
+- **Painel `/admin` → Envios:** fila de WhatsApp por campanha (convite, lembrete para quem não respondeu, lista de presentes). Tocar em *Enviar no WhatsApp* abre a conversa com a mensagem pronta, marca como enviado e passa para o próximo. O envio é um por um de propósito: disparo automático exige a API oficial do WhatsApp (paga, com aprovação da Meta) ou robôs não oficiais (risco de banir o número).
+- **Painel `/admin` → Presentes:** *Dividir em cotas* (valor total ÷ número de cotas, com link de loja opcional para quem quiser dar inteiro), *Cota livre* (valor fixo, sem limite) ou *Só na loja*. Item completo some da lista.
+
+### Cartão de crédito (Mercado Pago)
+
+1. Crie (ou use) uma conta Mercado Pago e, em **Suas integrações → Criar aplicação → Checkout Pro**, copie o **Access Token de produção** (`APP_USR-…`).
+2. Cadastre como `MP_ACCESS_TOKEN` na Vercel (Production) e faça um novo deploy.
+3. Faça um pagamento real de teste com valor baixo (mínimo de R$ 5) e confira no painel se aparece como *Cartão aprovado*.
+
+Como funciona: a cota escolhida fica reservada por 60 min enquanto a pessoa paga; a confirmação chega pelo webhook `/api/payments/mercadopago` (só funciona em `https`) e pela volta do checkout. O status é sempre conferido direto na API do Mercado Pago, nunca pelo que o navegador informa. Estorno ou chargeback desfazem a confirmação. A taxa do cartão (e dos parcelamentos) é descontada de vocês: confira os valores atuais no painel do Mercado Pago.
 

@@ -3,7 +3,7 @@ import type { CSSProperties } from 'react';
 import { wedding } from '@/content/wedding';
 import { Doodle } from '@/components/ui/Doodles';
 import { CutoutPhoto } from '@/components/ui/Photos';
-import { HeroGuestSubheadline, HeroGuestTag } from '@/components/guest/PersonalizedBits';
+import { HeroGuestSubheadline, HeroGuestTag, HeroRsvpCta } from '@/components/guest/PersonalizedBits';
 
 const v = (vars: Record<string, string>) => vars as CSSProperties;
 
@@ -66,29 +66,9 @@ export function Hero() {
             </span>
           </div>
 
-          {/* Botão principal de RSVP visível na primeira tela */}
-          <div
-            className="anim-fade mt-6 flex flex-col items-stretch justify-center gap-2.5 sm:flex-row sm:items-center lg:justify-start"
-            style={v({ '--d': '.35s' })}
-          >
-            <a href="#rsvp" className="btn-primary">
-              {hero.primaryCta}
-              <span aria-hidden="true">→</span>
-            </a>
-            <a href="#essencial" className="btn-ghost">
-              {hero.secondaryCta}
-              <svg
-                viewBox="0 0 20 20"
-                className="h-4 w-4"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2"
-                strokeLinecap="round"
-                aria-hidden="true"
-              >
-                <path d="M10 3.5c-.2 4.4-.1 8.8.2 13M5 11.5c1.8 1.7 3.4 3.4 5.2 5.2 1.6-1.9 3.2-3.6 4.9-5.2" />
-              </svg>
-            </a>
+          {/* Chamada de confirmação: muda conforme a pessoa já respondeu ou não */}
+          <div className="anim-fade" style={v({ '--d': '.35s' })}>
+            <HeroRsvpCta primary={hero.primaryCta} secondary={hero.secondaryCta} />
           </div>
 
           <p className="anim-fade mt-5 font-serif text-lg text-wine/85 italic" style={v({ '--d': '.44s' })}>
@@ -97,7 +77,7 @@ export function Hero() {
         </div>
 
         {/* Colagem artesanal com as fotos de infância */}
-        <div className="relative order-1 mx-auto w-full max-w-[min(19.5rem,78vw)] sm:max-w-[23.5rem] lg:order-2 lg:max-w-[27rem]">
+        <div className="relative order-1 mx-auto w-full max-w-[min(16.5rem,66vw)] sm:max-w-[23.5rem] lg:order-2 lg:max-w-[27rem]">
           {hero.poster?.src ? (
             <figure
               className="anim-drop relative mx-auto rotate-[-1.4deg] rounded-[6px_10px_8px_12px] bg-[#fdead5] p-2 shadow-[0_2px_4px_rgb(52_37_31/0.12),0_22px_48px_-16px_rgb(52_37_31/0.38)] ring-1 ring-ink/10 transition-transform duration-500 ease-[var(--ease-paper)] hover:rotate-[-0.4deg] sm:p-2.5"
@@ -113,7 +93,7 @@ export function Hero() {
                   width={hero.poster.width}
                   height={hero.poster.height}
                   priority
-                  sizes="(min-width: 1024px) 430px, (min-width: 640px) 375px, 78vw"
+                  sizes="(min-width: 1024px) 430px, (min-width: 640px) 375px, 66vw"
                   className="block h-auto w-full select-none"
                 />
               </div>

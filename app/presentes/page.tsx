@@ -21,10 +21,13 @@ export default function PresentesPage() {
   return (
     <GuestProvider>
       <main className="min-h-dvh">
-        <Gifts standalone />
+        <Gifts />
       </main>
       <footer className="px-5 pb-12 text-center">
         <p className="font-hand text-3xl text-brick">{wedding.couple.signature}</p>
+        <a href="/" className="mt-2 inline-block text-xs text-ink/50 underline underline-offset-4 hover:text-brick">
+          ver o convite e confirmar presença
+        </a>
       </footer>
       <RevealObserver />
     </GuestProvider>

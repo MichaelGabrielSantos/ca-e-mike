@@ -1,7 +1,16 @@
 import { NextResponse } from 'next/server';
 import { DbNotConfiguredError, rateLimit } from '@/lib/db';
 import { clientIp } from '@/lib/auth';
-import { cancelOwnClaim, claimGift, confirmOwnClaim, getSettings, listOwnClaims, listPublicGifts } from '@/lib/repo';
+import {
+  cancelOwnClaim,
+  claimGift,
+  confirmOwnClaim,
+  getSettings,
+  listOwnClaims,
+  listPublicGifts,
+  type ClaimGiftResult,
+} from '@/lib/repo';
+import { createCheckout, mercadoPagoEnabled, PaymentProviderError } from '@/lib/mercadopago';
 
 export const dynamic = 'force-dynamic';
 
@@ -31,6 +40,8 @@ export async function GET(req: Request) {
           }
         : null,
       myClaims,
+      /** Pagamento com cartão (Mercado Pago) disponível? */
+      card: mercadoPagoEnabled(),
       // Endereço só para quem tem reserva de produto neste aparelho/convite (não fica público)
       deliveryAddress: myClaims.some((c) => c.needsAddress && c.status !== 'expired')
         ? settings.deliveryAddress || null
@@ -38,7 +49,7 @@ export async function GET(req: Request) {
     });
   } catch (err) {
     if (err instanceof DbNotConfiguredError) {
-      return NextResponse.json({ gifts: [], pix: null, myClaims: [], deliveryAddress: null, unavailable: true });
+      return NextResponse.json({ gifts: [], pix: null, myClaims: [], card: false, deliveryAddress: null, unavailable: true });
     }
     console.error('[gifts GET]', err);
     return NextResponse.json({ error: 'Erro ao carregar a lista.' }, { status: 500 });
@@ -54,6 +65,7 @@ export async function POST(req: Request) {
       giftId?: number | null;
       quantity?: number;
       mode?: string;
+      payment?: string;
       symbolicAmountReais?: number;
       note?: string;
       inviteCode?: string;
@@ -78,6 +90,7 @@ export async function POST(req: Request) {
       giftId: body.giftId ?? null,
       quantity: body.quantity,
       mode: body.mode === 'full' ? 'full' : body.mode === 'quota' ? 'quota' : undefined,
+      payment: body.payment === 'card' && mercadoPagoEnabled() ? 'card' : 'pix',
       symbolicAmountReais: body.symbolicAmountReais,
       note: body.note,
       inviteCode: body.inviteCode,
@@ -87,6 +100,10 @@ export async function POST(req: Request) {
 
     if (!result.ok) {
       return NextResponse.json({ error: result.error }, { status: result.status });
+    }
+
+    if (result.paymentMethod === 'card') {
+      return await withCheckout(result, new URL(req.url).origin);
     }
 
     const deliveryAddress = result.needsAddress ? (await getSettings()).deliveryAddress || null : null;
@@ -103,12 +120,45 @@ export async function POST(req: Request) {
   }
 }
 
+/** Cota no cartão: cria o checkout do Mercado Pago. Se falhar, a reserva é desfeita na hora. */
+async function withCheckout(result: Extract<ClaimGiftResult, { ok: true }>, origin: string) {
+  try {
+    const title =
+      result.giftId === null
+        ? 'Presente para Michael e Camila'
+        : result.quantity > 1
+          ? `${result.quantity} cotas: ${result.giftTitle}`
+          : result.giftTitle;
+    const { url } = await createCheckout({
+      claimToken: result.claimToken,
+      title,
+      amountCents: result.amountCents,
+      origin,
+    });
+    return NextResponse.json({ ...result, checkoutUrl: url, deliveryAddress: null });
+  } catch (err) {
+    await cancelOwnClaim(result.claimToken).catch(() => undefined);
+    const msg =
+      err instanceof PaymentProviderError
+        ? err.message
+        : 'Não foi possível abrir o pagamento com cartão agora.';
+    console.error('[gifts POST checkout]', err);
+    return NextResponse.json({ error: `${msg} Você pode tentar de novo ou usar o Pix 🙂` }, { status: 502 });
+  }
+}
+
 export async function DELETE(req: Request) {
   try {
     const token = new URL(req.url).searchParams.get('token')?.trim() ?? '';
     if (!token) return NextResponse.json({ error: 'Token ausente.' }, { status: 400 });
-    const removed = await cancelOwnClaim(token);
-    if (!removed) return NextResponse.json({ error: 'Reserva não encontrada.' }, { status: 404 });
+    const result = await cancelOwnClaim(token);
+    if (result === 'not_found') return NextResponse.json({ error: 'Reserva não encontrada.' }, { status: 404 });
+    if (result === 'paid') {
+      return NextResponse.json(
+        { error: 'Esse pagamento no cartão já foi aprovado. Se precisar de estorno, fala com os noivos 🙂' },
+        { status: 409 },
+      );
+    }
     return NextResponse.json({ ok: true });
   } catch (err) {
     if (err instanceof DbNotConfiguredError) {

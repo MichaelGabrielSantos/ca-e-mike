@@ -1,9 +1,8 @@
 'use client';
 
-import { useCallback, useEffect, useId, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { CLAIM_TOKENS_KEY, safeLocal, useGuest, type PublicPixInfo } from '@/components/guest/GuestContext';
 import { buildPixCopyPaste } from '@/lib/pix';
-import { formatBRL } from '@/lib/rsvp';
 
 interface StoreLink {
   label: string;
@@ -16,10 +15,10 @@ interface PublicGift {
   description: string | null;
   kind: 'quota' | 'product' | 'hybrid';
   priceCents: number;
+  totalValueCents: number;
   totalSlots: number;
   claimedSlots: number;
   availableSlots: number;
-  productUrl: string | null;
   storeLinks: StoreLink[];
   fullAvailable: boolean;
   imageUrl: string | null;
@@ -30,19 +29,44 @@ interface OwnClaim {
   claimToken: string;
   giftId: number | null;
   giftTitle: string;
+  isMessage: boolean;
   quantity: number;
   amountCents: number;
   createdAt: string;
   mode: 'quota' | 'full' | null;
+  paymentMethod: 'pix' | 'card' | null;
   needsAddress: boolean;
   status: 'confirmed' | 'pending' | 'expired';
   expiresAt: string | null;
 }
 
+type Sheet = { type: 'gift'; giftId: number } | { type: 'free' } | { type: 'message' };
+type Pay = 'pix' | 'card';
+type Success =
+  | { kind: 'pix'; name: string }
+  | { kind: 'message'; name: string }
+  | { kind: 'store'; name: string; title: string; token: string; expiresAt: string | null };
+
 const HOLD_HOURS = 48; // = HOLD_HOURS em lib/repo.ts
+const MAX_QTY = 20; // = MAX_QUOTA_QTY em lib/repo.ts
 
 function formatWhen(iso: string): string {
   return new Date(iso).toLocaleString('pt-BR', { weekday: 'short', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+}
+
+function formatCents(cents: number): string {
+  return (cents / 100).toLocaleString('pt-BR', {
+    style: 'currency',
+    currency: 'BRL',
+    minimumFractionDigits: cents % 100 === 0 ? 0 : 2,
+  });
+}
+
+function parseMoney(raw: string): number {
+  const t = raw.trim().replace(/[R$\s]/g, '');
+  const n = t.includes(',') || /^\d{1,3}(\.\d{3})+$/.test(t) ? t.replace(/\./g, '').replace(',', '.') : t;
+  const v = Number(n);
+  return Number.isFinite(v) && v > 0 ? Math.round(v * 100) / 100 : 0;
 }
 
 function readStoredClaimTokens(): string[] {
@@ -65,66 +89,39 @@ function removeStoredClaimToken(token: string) {
   else safeLocal.remove(CLAIM_TOKENS_KEY);
 }
 
-function formatCents(cents: number): string {
-  const reais = cents / 100;
-  if (Number.isInteger(reais)) return formatBRL(reais);
-  return reais.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+/** Presente ainda dá para escolher (o servidor já esconde os esgotados; isto cobre o intervalo até atualizar). */
+function isAvailable(g: PublicGift): boolean {
+  if (g.kind === 'product') return g.availableSlots > 0;
+  if (g.kind === 'hybrid') return g.availableSlots > 0;
+  return true;
 }
 
 export function GiftRegistry({
-  buttonLabel,
   emptyText,
   externalListUrl,
-  startOpen = false,
+  messagePrompt,
 }: {
-  buttonLabel: string;
   emptyText: string;
   externalListUrl: string | null;
-  /** Página dedicada (/presentes): a lista já abre expandida, sem o botão de mostrar/ocultar. */
-  startOpen?: boolean;
+  messagePrompt: string;
 }) {
   const { invite, editToken, guestDisplayName, pix: contextPix } = useGuest();
 
-  const [open, setOpen] = useState(startOpen);
   const [loading, setLoading] = useState(false);
   const [loaded, setLoaded] = useState(false);
   const [loadError, setLoadError] = useState(false);
   const [gifts, setGifts] = useState<PublicGift[]>([]);
   const [pix, setPix] = useState<PublicPixInfo | null>(contextPix);
+  const [card, setCard] = useState(false);
   const [myClaims, setMyClaims] = useState<OwnClaim[]>([]);
   const [deliveryAddress, setDeliveryAddress] = useState<string | null>(null);
-  /** Presente híbrido aberto: ajudar com cotas ou comprar inteiro */
-  const [hybridMode, setHybridMode] = useState<'quota' | 'full'>('quota');
-  /** Mostra endereço e instruções em destaque logo após reservar algo para comprar na loja */
-  const [justReserved, setJustReserved] = useState<{ title: string; token: string; expiresAt: string | null } | null>(null);
-  const justReservedTitle = justReserved?.title ?? null;
-
-  const [activeId, setActiveId] = useState<number | 'symbolic' | null>(null);
-  const [qty, setQty] = useState(1);
-  const [manualName, setManualName] = useState('');
-  const [symbolicValue, setSymbolicValue] = useState('');
-  const [note, setNote] = useState('');
-  const [submitting, setSubmitting] = useState(false);
-  const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+  const [banner, setBanner] = useState<{ type: 'ok' | 'info' | 'err'; text: string; retryToken?: string } | null>(null);
+  const [sheet, setSheet] = useState<Sheet | null>(null);
   const [copiedLabel, setCopiedLabel] = useState<string | null>(null);
-
-  const panelId = useId();
 
   useEffect(() => {
     if (contextPix) setPix(contextPix);
   }, [contextPix]);
-
-  // Link de confirmação (/presentes?reserva=TOKEN): recupera a reserva em outro aparelho
-  useEffect(() => {
-    const token = new URLSearchParams(window.location.search).get('reserva')?.trim() ?? '';
-    if (token.length >= 20 && token.length <= 64) addStoredClaimToken(token);
-  }, []);
-
-  useEffect(() => {
-    if (guestDisplayName && !manualName) {
-      setManualName(guestDisplayName);
-    }
-  }, [guestDisplayName, manualName]);
 
   const fetchGifts = useCallback(async () => {
     setLoading(true);
@@ -133,11 +130,13 @@ export function GiftRegistry({
       const tokens = readStoredClaimTokens().join(',');
       const res = await fetch(`/api/gifts${code ? `?convite=${encodeURIComponent(code)}` : ''}`, {
         headers: tokens ? { 'x-claim-tokens': tokens } : undefined,
+        cache: 'no-store',
       });
       if (res.ok) {
         const data = await res.json();
         setGifts(data.gifts ?? []);
         if (data.pix) setPix(data.pix);
+        setCard(Boolean(data.card));
         setMyClaims(data.myClaims ?? []);
         // não apaga o endereço recebido logo após reservar (o GET pode ainda não ver a reserva neste aparelho)
         setDeliveryAddress((prev) => data.deliveryAddress ?? prev);
@@ -153,11 +152,81 @@ export function GiftRegistry({
     }
   }, [invite?.code]);
 
+  // Link de confirmação (/presentes?reserva=TOKEN) e volta do Mercado Pago (?pagamento=retorno&...)
   useEffect(() => {
-    if (open) {
-      fetchGifts();
+    const params = new URLSearchParams(window.location.search);
+    const reserva = params.get('reserva')?.trim() ?? '';
+    if (reserva.length >= 20 && reserva.length <= 64) addStoredClaimToken(reserva);
+
+    if (params.get('pagamento') === 'retorno') {
+      const token = params.get('external_reference')?.trim() ?? '';
+      const paymentId = (params.get('payment_id') || params.get('collection_id') || '').trim();
+      const status = (params.get('status') || params.get('collection_status') || '').trim();
+      // limpa a URL para não reprocessar ao recarregar
+      const clean = new URL(window.location.href);
+      for (const k of [...clean.searchParams.keys()]) if (k !== 'convite') clean.searchParams.delete(k);
+      window.history.replaceState({}, '', clean.toString());
+      if (token.length >= 20 && token.length <= 64) {
+        addStoredClaimToken(token);
+        void verifyPayment(token, paymentId, status).then(() => fetchGifts());
+      }
     }
-  }, [open, fetchGifts]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    fetchGifts();
+  }, [fetchGifts]);
+
+  async function verifyPayment(token: string, paymentId: string, urlStatus: string) {
+    setBanner({ type: 'info', text: 'Conferindo seu pagamento…' });
+    requestAnimationFrame(() => document.getElementById('gift-banner')?.scrollIntoView({ block: 'center', behavior: 'smooth' }));
+    try {
+      const qs = new URLSearchParams({ token });
+      if (/^\d+$/.test(paymentId)) qs.set('payment_id', paymentId);
+      const res = await fetch(`/api/payments/mercadopago?${qs}`, { cache: 'no-store' });
+      const data = await res.json().catch(() => ({}));
+      const provider: string = data.providerStatus ?? urlStatus;
+      if (data.status === 'confirmed') {
+        setBanner({ type: 'ok', text: 'Pagamento aprovado! Muito, muito obrigado pelo carinho ♥' });
+      } else if (provider === 'in_process' || provider === 'pending' || provider === 'authorized') {
+        setBanner({
+          type: 'info',
+          text: 'Seu pagamento está em análise pelo Mercado Pago. Assim que for aprovado, a gente recebe o aviso. Obrigado ♥',
+        });
+      } else if (data.status === 'pending') {
+        setBanner({
+          type: 'err',
+          text: 'O pagamento não foi concluído. Pode tentar de novo, ou usar o Pix se preferir.',
+          retryToken: token,
+        });
+      } else {
+        setBanner({ type: 'err', text: 'O pagamento não foi concluído. Se quiser, escolha o presente de novo 🙂' });
+      }
+    } catch {
+      setBanner({ type: 'err', text: 'Não conseguimos conferir o pagamento agora. Recarregue a página em instantes.' });
+    }
+  }
+
+  async function retryCard(token: string) {
+    setBanner({ type: 'info', text: 'Abrindo o pagamento…' });
+    try {
+      const res = await fetch('/api/payments/mercadopago', {
+        method: 'PUT',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ token }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data.checkoutUrl) {
+        window.location.href = data.checkoutUrl;
+        return;
+      }
+      setBanner({ type: 'err', text: data.error ?? 'Não foi possível abrir o pagamento agora.' });
+      await fetchGifts();
+    } catch {
+      setBanner({ type: 'err', text: 'Erro de conexão. Confira a internet e tente novamente.' });
+    }
+  }
 
   async function copyText(text: string, tag: string) {
     try {
@@ -169,79 +238,7 @@ export function GiftRegistry({
     setTimeout(() => setCopiedLabel(null), 2200);
   }
 
-  function openClaimDrawer(target: number | 'symbolic') {
-    setFeedback(null);
-    if (activeId === target) {
-      setActiveId(null);
-      return;
-    }
-    setActiveId(target);
-    setJustReserved(null);
-    const g = typeof target === 'number' ? gifts.find((x) => x.id === target) : null;
-    setHybridMode('full');
-    setQty(1);
-    setSymbolicValue('');
-    setNote('');
-  }
-
-  async function submitClaim(gift: PublicGift | null, mode?: 'quota' | 'full') {
-    setFeedback(null);
-    const chosenName = (guestDisplayName || manualName).trim();
-    if (chosenName.length < 2) {
-      setFeedback({ type: 'err', text: 'Informe seu nome para podermos agradecer depois.' });
-      return;
-    }
-
-    setSubmitting(true);
-    try {
-      const parsedSymbolic = symbolicValue ? Number(symbolicValue.replace(',', '.')) : 0;
-      const res = await fetch('/api/gifts', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({
-          giftId: gift ? gift.id : null,
-          quantity: gift && gift.kind !== 'product' && mode !== 'full' ? qty : 1,
-          mode: gift?.kind === 'hybrid' ? mode : undefined,
-          symbolicAmountReais: gift === null && Number.isFinite(parsedSymbolic) ? parsedSymbolic : undefined,
-          note: note.trim() || undefined,
-          inviteCode: invite?.code,
-          editToken: editToken ?? undefined,
-          guestName: chosenName,
-        }),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        setFeedback({ type: 'err', text: data.error ?? 'Não foi possível registrar agora.' });
-        await fetchGifts();
-        return;
-      }
-      if (data.claimToken) addStoredClaimToken(data.claimToken);
-      setActiveId(null);
-      setNote('');
-      setSymbolicValue('');
-      if (data.needsAddress && gift) {
-        setDeliveryAddress(data.deliveryAddress ?? null);
-        setJustReserved({ title: gift.title, token: data.claimToken, expiresAt: data.expiresAt ?? null });
-        setFeedback({
-          type: 'ok',
-          text: `Prontinho, ${chosenName}! "${gift.title}" está reservado no seu nome por ${HOLD_HOURS}h e saiu da lista. Depois de comprar, é só tocar em "Já comprei" aqui embaixo.`,
-        });
-      } else {
-        setFeedback({
-          type: 'ok',
-          text: `Muito obrigado pelo carinho, ${chosenName}! ♥`,
-        });
-      }
-      await fetchGifts();
-    } catch {
-      setFeedback({ type: 'err', text: 'Erro de conexão. Confira a internet e tente novamente.' });
-    } finally {
-      setSubmitting(false);
-    }
-  }
-
-  async function confirmPurchase(token: string) {
-    setFeedback(null);
+  async function confirmPurchase(token: string): Promise<boolean> {
     try {
       const res = await fetch('/api/gifts', {
         method: 'PATCH',
@@ -250,475 +247,799 @@ export function GiftRegistry({
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        setFeedback({ type: 'err', text: data.error ?? 'Não foi possível confirmar agora.' });
-      } else {
-        setJustReserved(null);
-        setFeedback({ type: 'ok', text: 'Compra confirmada! Muito obrigado pelo carinho ♥' });
+        setBanner({ type: 'err', text: data.error ?? 'Não foi possível confirmar agora.' });
+        return false;
       }
-      await fetchGifts();
+      setBanner({ type: 'ok', text: 'Compra confirmada! Muito obrigado pelo carinho ♥' });
+      return true;
     } catch {
-      setFeedback({ type: 'err', text: 'Erro de conexão. Confira a internet e tente novamente.' });
+      setBanner({ type: 'err', text: 'Erro de conexão. Confira a internet e tente novamente.' });
+      return false;
+    } finally {
+      await fetchGifts();
     }
   }
 
-  async function undoClaim(token: string) {
-    if (!window.confirm('Deseja desmarcar esta sugestão?')) return;
+  async function undoClaim(c: OwnClaim) {
+    const question = c.isMessage
+      ? 'Apagar este recado?'
+      : c.paymentMethod === 'card'
+        ? 'Desistir deste pagamento no cartão?'
+        : c.needsAddress
+          ? 'Desistir da reserva? O presente volta para a lista.'
+          : 'Desmarcar este registro?';
+    if (!window.confirm(question)) return;
     try {
-      const res = await fetch(`/api/gifts?token=${encodeURIComponent(token)}`, { method: 'DELETE' });
+      const res = await fetch(`/api/gifts?token=${encodeURIComponent(c.claimToken)}`, { method: 'DELETE' });
+      const data = await res.json().catch(() => ({}));
       if (res.ok || res.status === 404) {
         // 404 = já tinha sido removida (ex.: pelos noivos); limpa o registro local também
-        removeStoredClaimToken(token);
+        removeStoredClaimToken(c.claimToken);
         await fetchGifts();
       } else {
-        setFeedback({ type: 'err', text: 'Não foi possível desmarcar agora. Tente de novo em instantes.' });
+        setBanner({ type: 'err', text: data.error ?? 'Não foi possível desmarcar agora. Tente de novo em instantes.' });
       }
     } catch {
-      setFeedback({ type: 'err', text: 'Erro de conexão. Confira a internet e tente novamente.' });
+      setBanner({ type: 'err', text: 'Erro de conexão. Confira a internet e tente novamente.' });
     }
   }
 
-  // Mesmo sem presentes disponíveis, quem tem reserva precisa ver a própria lista (confirmar, desistir)
-  const hasAnyOption = gifts.length > 0 || Boolean(pix?.key) || Boolean(externalListUrl) || myClaims.length > 0;
+  const available = gifts.filter(isAvailable);
+  const activeGift = sheet?.type === 'gift' ? gifts.find((g) => g.id === sheet.giftId) ?? null : null;
+  const hasStoreReservation = myClaims.some((c) => c.needsAddress && c.status !== 'expired');
 
   return (
-    <div className="mt-6">
-      {!startOpen && (
-      <button
-        type="button"
-        className="btn-ghost min-h-11 px-5 text-sm text-ink/75"
-        aria-expanded={open}
-        aria-controls={panelId}
-        onClick={() => setOpen((o) => !o)}
-      >
-        {open ? 'Ocultar sugestões' : buttonLabel}
-        <svg
-          viewBox="0 0 20 20"
-          className={`h-4 w-4 transition-transform duration-300 ${open ? 'rotate-180' : ''}`}
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="2"
-          strokeLinecap="round"
-          aria-hidden="true"
+    <div className="mt-8 text-left">
+      {banner && (
+        <div
+          id="gift-banner"
+          role="status"
+          className={`mb-5 scroll-mt-6 rounded-2xl px-4 py-3.5 text-sm font-medium ${
+            banner.type === 'ok'
+              ? 'border border-emerald-800/20 bg-emerald-50 text-emerald-950'
+              : banner.type === 'info'
+                ? 'border border-ink/10 bg-paper text-ink'
+                : 'bg-brick/10 text-wine'
+          }`}
         >
-          <path d="M5 8c1.8 1.7 3.4 3.4 5.2 5.2 1.6-1.9 3.2-3.6 4.9-5.2" />
-        </svg>
-      </button>
+          {banner.text}
+          {banner.retryToken && (
+            <button
+              type="button"
+              onClick={() => retryCard(banner.retryToken!)}
+              className="mt-2 block rounded-full bg-brick px-4 py-1.5 text-xs font-semibold text-cream hover:bg-wine"
+            >
+              Tentar pagar de novo
+            </button>
+          )}
+        </div>
       )}
 
-      <div
-        id={panelId}
-        className="grid transition-[grid-template-rows,opacity] duration-500 ease-[var(--ease-paper)]"
-        style={{ gridTemplateRows: open ? '1fr' : '0fr', opacity: open ? 1 : 0 }}
-        aria-hidden={!open}
-        inert={!open}
-      >
-        <div className="overflow-hidden">
-          <div className="pt-6 text-left">
-            {feedback && (
-              <div
-                role="status"
-                className={`mb-4 rounded-xl px-4 py-3 text-sm font-medium ${
-                  feedback.type === 'ok'
-                    ? 'border border-emerald-800/20 bg-emerald-50 text-emerald-950'
-                    : 'bg-brick/10 text-wine'
-                }`}
+      {!loaded || (loading && gifts.length === 0) ? (
+        <p className="font-hand py-10 text-center text-2xl text-ink/55">carregando sugestões…</p>
+      ) : loadError && gifts.length === 0 ? (
+        <div className="rounded-2xl border border-dashed border-ink/15 bg-[#fbf5ec] px-4 py-6 text-center text-sm text-ink-soft">
+          <p>Não conseguimos carregar a lista agora.</p>
+          <button
+            type="button"
+            onClick={() => fetchGifts()}
+            className="mt-2 text-xs font-semibold text-brick underline underline-offset-4"
+          >
+            Tentar de novo
+          </button>
+        </div>
+      ) : (
+        <>
+          {available.length === 0 && !pix?.key ? (
+            <p className="rounded-2xl border border-dashed border-ink/15 bg-[#fbf5ec] px-4 py-6 text-center text-sm text-ink-soft">
+              {emptyText}
+            </p>
+          ) : (
+            <ul className="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4">
+              {available.map((g) => (
+                <li key={g.id}>
+                  <GiftCard gift={g} onChoose={() => setSheet({ type: 'gift', giftId: g.id })} />
+                </li>
+              ))}
+            </ul>
+          )}
+
+          <div className="mt-6 grid gap-3 sm:grid-cols-2">
+            {pix?.key && (
+              <button
+                type="button"
+                onClick={() => setSheet({ type: 'free' })}
+                className="group rounded-2xl border border-ink/12 bg-[#fbf5ec] p-4 text-left transition hover:border-brick/40"
               >
-                {feedback.text}
+                <p className="font-serif text-lg text-ink">💛 Valor livre</p>
+                <p className="mt-0.5 text-xs leading-relaxed text-ink-soft">
+                  Prefere escolher o valor? Qualquer quantia é recebida com muito carinho.
+                </p>
+                <span className="mt-2 inline-block text-xs font-semibold text-brick group-hover:underline">Ver o Pix →</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setSheet({ type: 'message' })}
+              className="group rounded-2xl border border-dashed border-ink/20 bg-cream/60 p-4 text-left transition hover:border-brick/40"
+            >
+              <p className="font-serif text-lg text-ink">💌 Só um recado</p>
+              <p className="mt-0.5 text-xs leading-relaxed text-ink-soft">
+                Sem presente nenhum, só carinho. A gente vai amar ler (mas só se você quiser).
+              </p>
+              <span className="mt-2 inline-block text-xs font-semibold text-brick group-hover:underline">Escrever →</span>
+            </button>
+          </div>
+
+          {externalListUrl && (
+            <div className="pt-4 text-center">
+              <a
+                href={externalListUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="text-xs font-semibold text-brick underline decoration-wavy underline-offset-4"
+              >
+                Ver lista externa ↗
+              </a>
+            </div>
+          )}
+
+          {myClaims.length > 0 && (
+            <MyClaims
+              claims={myClaims}
+              card={card}
+              onConfirm={(t) => void confirmPurchase(t)}
+              onUndo={undoClaim}
+              onPay={(t) => void retryCard(t)}
+            >
+              {hasStoreReservation && <AddressBox address={deliveryAddress} copiedLabel={copiedLabel} onCopy={copyText} />}
+            </MyClaims>
+          )}
+        </>
+      )}
+
+      {sheet && (
+        <ClaimSheet
+          key={sheet.type === 'gift' ? `g${sheet.giftId}` : sheet.type}
+          sheet={sheet}
+          gift={activeGift}
+          pix={pix}
+          card={card}
+          messagePrompt={messagePrompt}
+          guestDisplayName={guestDisplayName}
+          inviteCode={invite?.code}
+          editToken={editToken}
+          deliveryAddress={deliveryAddress}
+          copiedLabel={copiedLabel}
+          onCopy={copyText}
+          onClose={() => setSheet(null)}
+          onRegistered={(addr) => {
+            if (addr) setDeliveryAddress(addr);
+            void fetchGifts();
+          }}
+          onConflict={() => void fetchGifts()}
+          onConfirmPurchase={confirmPurchase}
+        />
+      )}
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* Card                                                                */
+/* ------------------------------------------------------------------ */
+
+function GiftCard({ gift: g, onChoose }: { gift: PublicGift; onChoose: () => void }) {
+  const pct = g.kind === 'hybrid' ? Math.round((g.claimedSlots / g.totalSlots) * 100) : 0;
+  return (
+    <article className="flex h-full flex-col overflow-hidden rounded-2xl bg-[#fbf5ec] shadow-[0_10px_24px_-18px_rgb(52_37_31/0.45)] ring-1 ring-ink/10">
+      <button type="button" onClick={onChoose} className="relative block aspect-square w-full bg-white" aria-label={`Ver ${g.title}`}>
+        {g.imageUrl ? (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img src={g.imageUrl} alt={g.title} loading="lazy" className="h-full w-full object-contain p-2" />
+        ) : (
+          <span className="grid h-full w-full place-items-center bg-[#f3e6d4] text-5xl">{g.emoji || '🎁'}</span>
+        )}
+      </button>
+      <div className="flex flex-1 flex-col p-3 sm:p-3.5">
+        <h3 className="line-clamp-3 font-serif text-[1.05rem] leading-snug text-ink sm:text-lg">{g.title}</h3>
+        {g.description && <p className="mt-0.5 line-clamp-2 text-[0.72rem] leading-relaxed text-ink-soft">{g.description}</p>}
+        <div className="mt-auto pt-2">
+          {g.kind === 'hybrid' ? (
+            <>
+              <p className="text-xs font-semibold text-ink">
+                Cotas de {formatCents(g.priceCents)}
+              </p>
+              <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-ink/10" aria-hidden="true">
+                <div className="h-full rounded-full bg-brick" style={{ width: `${Math.max(pct, 3)}%` }} />
+              </div>
+              <p className="mt-1 text-[0.68rem] text-ink/55">
+                {g.claimedSlots > 0 ? `faltam ${g.availableSlots} de ${g.totalSlots}` : `${g.totalSlots} cotas · ${formatCents(g.totalValueCents)}`}
+              </p>
+            </>
+          ) : g.kind === 'quota' ? (
+            <p className="text-xs font-semibold text-ink">Cota de {formatCents(g.priceCents)}</p>
+          ) : (
+            <p className="text-xs font-semibold text-ink">
+              {g.priceCents > 0 ? `≈ ${formatCents(g.priceCents)} · ` : ''}na loja
+            </p>
+          )}
+          <button
+            type="button"
+            onClick={onChoose}
+            className="mt-2.5 w-full rounded-full bg-brick px-3 py-2 text-xs font-semibold text-cream transition-colors hover:bg-wine"
+          >
+            Quero dar este
+          </button>
+        </div>
+      </div>
+    </article>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* Folha de escolha (bottom sheet no celular, modal no computador)     */
+/* ------------------------------------------------------------------ */
+
+function ClaimSheet({
+  sheet,
+  gift,
+  pix,
+  card,
+  messagePrompt,
+  guestDisplayName,
+  inviteCode,
+  editToken,
+  deliveryAddress,
+  copiedLabel,
+  onCopy,
+  onClose,
+  onRegistered,
+  onConflict,
+  onConfirmPurchase,
+}: {
+  sheet: Sheet;
+  gift: PublicGift | null;
+  pix: PublicPixInfo | null;
+  card: boolean;
+  messagePrompt: string;
+  guestDisplayName: string | null;
+  inviteCode?: string;
+  editToken: string | null;
+  deliveryAddress: string | null;
+  copiedLabel: string | null;
+  onCopy: (text: string, tag: string) => void;
+  onClose: () => void;
+  onRegistered: (deliveryAddress: string | null) => void;
+  onConflict: () => void;
+  onConfirmPurchase: (token: string) => Promise<boolean>;
+}) {
+  const panelRef = useRef<HTMLDivElement>(null);
+  const canFull = gift?.kind === 'hybrid' && gift.fullAvailable && gift.storeLinks.length > 0;
+  const [mode, setMode] = useState<'quota' | 'full'>(gift?.kind === 'product' ? 'full' : 'quota');
+  const [pay, setPay] = useState<Pay>('pix');
+  const [qty, setQty] = useState(1);
+  const [freeValue, setFreeValue] = useState('');
+  const [name, setName] = useState(guestDisplayName ?? '');
+  const [note, setNote] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [success, setSuccess] = useState<Success | null>(null);
+  const [purchaseConfirmed, setPurchaseConfirmed] = useState(false);
+
+  useEffect(() => {
+    if (guestDisplayName && !name) setName(guestDisplayName);
+  }, [guestDisplayName, name]);
+
+  // Trava o scroll do fundo, foco no painel e Esc fecha (só ao abrir)
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
+  useEffect(() => {
+    const prev = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    panelRef.current?.focus();
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && closeRef.current();
+    window.addEventListener('keydown', onKey);
+    return () => {
+      document.body.style.overflow = prev;
+      window.removeEventListener('keydown', onKey);
+    };
+  }, []);
+
+  if (sheet.type === 'gift' && !gift) return null;
+
+  const isStore = gift ? gift.kind === 'product' || (gift.kind === 'hybrid' && mode === 'full') : false;
+  const isMessage = sheet.type === 'message';
+  const maxQty = gift?.kind === 'hybrid' ? Math.max(1, Math.min(MAX_QTY, gift.availableSlots)) : MAX_QTY;
+  const amountCents = gift ? (isStore ? 0 : gift.priceCents * qty) : Math.round(parseMoney(freeValue) * 100);
+  const cardAllowed = card && !isStore && !isMessage;
+
+  async function submit() {
+    setError(null);
+    const chosenName = name.trim();
+    if (chosenName.length < 2) {
+      setError('Escreve seu nome rapidinho, pra gente saber de quem veio 🙂');
+      return;
+    }
+    if (isMessage && note.trim().length < 2) {
+      setError('Escreva o recado antes de enviar 🙂');
+      return;
+    }
+    const usingCard = pay === 'card' && cardAllowed;
+    if (sheet.type === 'free' && usingCard && amountCents < 500) {
+      setError('No cartão, o valor mínimo é R$ 5.');
+      return;
+    }
+    if (sheet.type === 'free' && amountCents === 0 && !note.trim()) {
+      setError('Informe o valor (ou deixe só um recado) 🙂');
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      const res = await fetch('/api/gifts', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          giftId: gift ? gift.id : null,
+          quantity: gift && !isStore ? qty : 1,
+          mode: gift?.kind === 'hybrid' ? mode : undefined,
+          payment: usingCard ? 'card' : 'pix',
+          symbolicAmountReais: gift ? undefined : isMessage ? 0 : amountCents / 100,
+          note: note.trim() || undefined,
+          inviteCode,
+          editToken: editToken ?? undefined,
+          guestName: chosenName,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setError(data.error ?? 'Não foi possível registrar agora.');
+        if (res.status === 409) onConflict();
+        return;
+      }
+      if (data.claimToken) addStoredClaimToken(data.claimToken);
+      if (data.checkoutUrl) {
+        window.location.href = data.checkoutUrl;
+        return; // segue para o Mercado Pago
+      }
+      if (data.needsAddress && gift) {
+        setSuccess({ kind: 'store', name: chosenName, title: gift.title, token: data.claimToken, expiresAt: data.expiresAt ?? null });
+      } else {
+        setSuccess({ kind: isMessage || amountCents === 0 ? 'message' : 'pix', name: chosenName });
+      }
+      onRegistered(data.deliveryAddress ?? null);
+    } catch {
+      setError('Erro de conexão. Confira a internet e tente novamente.');
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  const title = gift ? gift.title : isMessage ? 'Deixar um recado' : 'Presente de valor livre';
+
+  return (
+    <div className="fixed inset-0 z-[80] flex items-end justify-center sm:items-center sm:p-6" role="presentation">
+      <button type="button" aria-label="Fechar" onClick={onClose} className="backdrop-in absolute inset-0 bg-ink/45 backdrop-blur-[2px]" />
+      <div
+        ref={panelRef}
+        tabIndex={-1}
+        role="dialog"
+        aria-modal="true"
+        aria-label={title}
+        className="sheet-in relative max-h-[92dvh] w-full overflow-y-auto overscroll-contain rounded-t-3xl bg-[#fbf5ec] px-5 pt-3 pb-[max(1.25rem,env(safe-area-inset-bottom))] shadow-2xl outline-none sm:max-w-lg sm:rounded-3xl sm:px-7 sm:pt-6"
+      >
+        <div className="mx-auto mb-3 h-1.5 w-11 rounded-full bg-ink/15 sm:hidden" aria-hidden="true" />
+        <button
+          type="button"
+          onClick={onClose}
+          className="absolute top-3 right-3 grid h-9 w-9 place-items-center rounded-full text-lg text-ink/50 hover:bg-ink/5 hover:text-ink"
+          aria-label="Fechar"
+        >
+          ✕
+        </button>
+
+        <div className="flex items-center gap-3 pr-9">
+          {gift && (
+            <div className="h-16 w-16 shrink-0 overflow-hidden rounded-xl bg-white ring-1 ring-ink/10">
+              {gift.imageUrl ? (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img src={gift.imageUrl} alt="" className="h-full w-full object-contain p-1" />
+              ) : (
+                <span className="grid h-full w-full place-items-center text-2xl">{gift.emoji || '🎁'}</span>
+              )}
+            </div>
+          )}
+          <div className="min-w-0">
+            <h3 className="font-serif text-xl leading-snug text-ink">{title}</h3>
+            {gift?.description && <p className="mt-0.5 text-xs text-ink-soft">{gift.description}</p>}
+          </div>
+        </div>
+
+        {success ? (
+          <SuccessView
+            success={success}
+            deliveryAddress={deliveryAddress}
+            copiedLabel={copiedLabel}
+            onCopy={onCopy}
+            purchaseConfirmed={purchaseConfirmed}
+            onConfirmPurchase={async (t) => setPurchaseConfirmed(await onConfirmPurchase(t))}
+            onClose={onClose}
+          />
+        ) : (
+          <div className="mt-5 space-y-4">
+            {canFull && (
+              <div className="grid grid-cols-2 rounded-full bg-ink/5 p-1 text-xs font-semibold" role="tablist">
+                {(['quota', 'full'] as const).map((m) => (
+                  <button
+                    key={m}
+                    type="button"
+                    role="tab"
+                    aria-selected={mode === m}
+                    onClick={() => {
+                      setMode(m);
+                      setQty(1);
+                      setError(null);
+                    }}
+                    className={`rounded-full px-3 py-2 transition-colors ${mode === m ? 'bg-cream text-ink shadow-xs' : 'text-ink/60'}`}
+                  >
+                    {m === 'quota' ? 'Ajudar com cotas' : 'Dar o presente inteiro'}
+                  </button>
+                ))}
               </div>
             )}
 
-            {justReserved && (
+            {/* Cotas / valor livre */}
+            {!isStore && !isMessage && (
               <>
-                <AddressBox address={deliveryAddress} highlight copiedLabel={copiedLabel} onCopy={copyText} />
-                <ReservationHelp
-                  token={justReserved.token}
-                  expiresAt={justReserved.expiresAt}
-                  copiedLabel={copiedLabel}
-                  onCopy={copyText}
-                  onConfirm={() => confirmPurchase(justReserved.token)}
-                />
+                {gift ? (
+                  <div className="flex items-center justify-between gap-3 rounded-2xl bg-cream/80 px-4 py-3 ring-1 ring-ink/8">
+                    <div>
+                      <p className="text-xs text-ink/60">
+                        {qty} cota{qty > 1 ? 's' : ''} de {formatCents(gift.priceCents)}
+                      </p>
+                      <p className="font-serif text-2xl text-ink tabular-nums">{formatCents(amountCents)}</p>
+                      {gift.kind === 'hybrid' && (
+                        <p className="text-[0.68rem] text-ink/50">
+                          faltam {gift.availableSlots} de {gift.totalSlots} cotas
+                        </p>
+                      )}
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <StepBtn label="Menos uma cota" disabled={qty <= 1} onClick={() => setQty((q) => Math.max(1, q - 1))}>
+                        −
+                      </StepBtn>
+                      <span className="w-6 text-center font-semibold tabular-nums">{qty}</span>
+                      <StepBtn label="Mais uma cota" disabled={qty >= maxQty} onClick={() => setQty((q) => Math.min(maxQty, q + 1))}>
+                        +
+                      </StepBtn>
+                    </div>
+                  </div>
+                ) : (
+                  <div>
+                    <label htmlFor="free-value" className="block text-xs font-semibold text-ink">
+                      Valor (R$)
+                    </label>
+                    <input
+                      id="free-value"
+                      inputMode="decimal"
+                      value={freeValue}
+                      onChange={(e) => setFreeValue(e.target.value)}
+                      placeholder="Ex.: 100"
+                      className="field mt-1 py-2.5 text-base"
+                    />
+                  </div>
+                )}
+
+                {cardAllowed ? (
+                  <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label="Forma de pagamento">
+                    <PayOption selected={pay === 'pix'} onClick={() => setPay('pix')} title="Pix" hint="sem taxa · preferido" />
+                    <PayOption
+                      selected={pay === 'card'}
+                      onClick={() => setPay('card')}
+                      title="Cartão de crédito"
+                      hint="pelo Mercado Pago"
+                    />
+                  </div>
+                ) : null}
+
+                {pay === 'pix' || !cardAllowed ? (
+                  pix?.key ? (
+                    <PixCopyBox
+                      pix={pix}
+                      amountReais={amountCents > 0 ? amountCents / 100 : undefined}
+                      txid={gift ? `PRESENTE${gift.id}` : 'CARINHONOIVOS'}
+                      copiedLabel={copiedLabel}
+                      onCopy={onCopy}
+                    />
+                  ) : (
+                    <p className="rounded-xl bg-cream/80 px-4 py-3 text-xs text-ink/70">
+                      A chave Pix ainda não foi configurada pelos noivos. Fale com eles 🙂
+                    </p>
+                  )
+                ) : (
+                  <p className="rounded-xl bg-cream/80 px-4 py-3 text-xs leading-relaxed text-ink/70">
+                    Você vai para o ambiente seguro do Mercado Pago para pagar {amountCents > 0 ? formatCents(amountCents) : ''} no
+                    cartão (dá para parcelar). Depois volta para cá automaticamente.
+                  </p>
+                )}
               </>
             )}
 
-            {!loaded || (loading && gifts.length === 0) ? (
-              <p className="font-hand py-6 text-center text-2xl text-ink/55">carregando sugestões...</p>
-            ) : loadError && gifts.length === 0 ? (
-              <div className="rounded-xl border border-dashed border-ink/15 bg-[#fbf5ec] px-4 py-5 text-center text-sm text-ink-soft">
-                <p>Não conseguimos carregar a lista agora.</p>
-                <button
-                  type="button"
-                  onClick={() => fetchGifts()}
-                  className="mt-2 text-xs font-semibold text-brick underline underline-offset-4"
-                >
-                  Tentar de novo
-                </button>
-              </div>
-            ) : !hasAnyOption ? (
-              <p className="rounded-xl border border-dashed border-ink/15 bg-[#fbf5ec] px-4 py-5 text-center text-sm text-ink-soft">
-                {emptyText}
-              </p>
-            ) : (
-              <div className="space-y-3">
-                {/* Lista compacta e discreta de sugestões (miniaturas pequenas, sem vitrine comercial) */}
-                {gifts.map((g) => {
-                  // O servidor já esconde itens esgotados; isto só cobre o intervalo até a próxima atualização
-                  const soldOut =
-                    g.kind === 'product'
-                      ? g.availableSlots <= 0
-                      : g.kind === 'hybrid'
-                        ? g.availableSlots <= 0 || !g.fullAvailable
-                        : false;
-                  const hMode: 'quota' | 'full' = g.kind === 'hybrid' ? hybridMode : 'full';
-                  const isOpen = activeId === g.id && !soldOut;
-                  const unitCents = g.priceCents;
-
-                  return (
-                    <article
-                      key={g.id}
-                      className={`rounded-xl border transition-colors ${
-                        soldOut
-                          ? 'border-ink/10 bg-[#f5eadc]/60 opacity-65'
-                          : 'border-ink/12 bg-[#fbf5ec]'
-                      }`}
-                    >
-                      <div className="flex items-center gap-3.5 p-3.5 sm:p-4">
-                        {/* Miniatura discreta (56x56px) */}
-                        <div className="h-14 w-14 shrink-0 overflow-hidden rounded-lg border border-ink/10 bg-[#f3e6d4]">
-                          {g.imageUrl ? (
-                            // eslint-disable-next-line @next/next/no-img-element
-                            <img
-                              src={g.imageUrl}
-                              alt={g.title}
-                              loading="lazy"
-                              className="h-full w-full object-cover"
-                            />
-                          ) : (
-                            <span className="grid h-full w-full place-items-center text-xl">
-                              {g.emoji || (g.kind === 'quota' ? '✨' : '🎁')}
-                            </span>
-                          )}
-                        </div>
-
-                        <div className="min-w-0 flex-1">
-                          <h3 className="font-serif text-xl leading-snug text-ink">{g.title}</h3>
-                          {g.description && (
-                            <p className="mt-0.5 text-xs leading-relaxed text-ink-soft">{g.description}</p>
-                          )}
-                          {unitCents > 0 && !soldOut && (
-                            <p className="mt-1 text-xs font-medium text-ink/65">
-                              {g.kind === 'quota'
-                                ? `Sugestão via Pix · ${formatCents(unitCents)}`
-                                : g.kind === 'hybrid'
-                                  ? `Valor aprox. ${formatCents(unitCents * g.totalSlots)} · cotas de ${formatCents(unitCents)}`
-                                  : `Valor aprox. ${formatCents(unitCents)}`}
-                            </p>
-                          )}
-                          {g.kind === 'hybrid' && !soldOut && g.claimedSlots > 0 && (
-                            <p className="mt-0.5 text-xs text-ink/55">
-                              Faltam {g.availableSlots} de {g.totalSlots} cotas
-                            </p>
-                          )}
-                          {soldOut && (
-                            <p className="mt-1 text-xs font-medium text-wine">Já escolhido ♥</p>
-                          )}
-                        </div>
-
-                        {!soldOut && (
-                          <button
-                            type="button"
-                            onClick={() => openClaimDrawer(g.id)}
-                            className="shrink-0 rounded-full border border-ink/20 bg-cream px-3.5 py-2 text-xs font-semibold text-ink transition-colors hover:border-brick hover:text-brick"
-                          >
-                            {isOpen ? 'Fechar' : 'Ver opção'}
-                          </button>
-                        )}
-                      </div>
-
-                      {isOpen && (
-                        <div className="anim-fade space-y-3.5 border-t border-dashed border-ink/12 bg-cream/55 p-4">
-                          {!guestDisplayName && (
-                            <div>
-                              <label className="block text-xs font-semibold text-ink">Seu nome</label>
-                              <input
-                                value={manualName}
-                                onChange={(e) => setManualName(e.target.value)}
-                                placeholder="Nome e sobrenome"
-                                className="field mt-1 py-2 text-sm"
-                              />
-                            </div>
-                          )}
-
-                          {g.kind === 'hybrid' && (
-                            <div className="inline-flex w-full rounded-full bg-ink/5 p-1 text-xs font-semibold">
-                              {(['full', 'quota'] as const).map((m) => (
-                                <button
-                                  key={m}
-                                  type="button"
-                                  onClick={() => {
-                                    setHybridMode(m);
-                                    setQty(1);
-                                  }}
-                                  className={`flex-1 rounded-full px-3 py-2 transition-colors ${
-                                    hMode === m ? 'bg-cream text-ink shadow-xs' : 'text-ink/60'
-                                  }`}
-                                >
-                                  {m === 'full' ? 'Comprar o presente inteiro' : 'Ajudar com cotas via Pix'}
-                                </button>
-                              ))}
-                            </div>
-                          )}
-
-                          {g.kind === 'quota' || (g.kind === 'hybrid' && hMode === 'quota') ? (
-                            <>
-                              <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-[#fdf8f1] px-3.5 py-2.5 text-xs">
-                                <span className="text-ink/75">
-                                  Quantidade: <strong className="text-ink">{qty}</strong> ({formatCents(unitCents * qty)})
-                                </span>
-                                <div className="flex items-center gap-1.5">
-                                  <button
-                                    type="button"
-                                    onClick={() => setQty((q) => Math.max(1, q - 1))}
-                                    disabled={qty <= 1}
-                                    className="grid h-7 w-7 place-items-center rounded-full border border-ink/20 text-sm disabled:opacity-30"
-                                  >
-                                    −
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={() => setQty((q) => Math.min(maxQty(g), q + 1))}
-                                    disabled={qty >= maxQty(g)}
-                                    className="grid h-7 w-7 place-items-center rounded-full border border-ink/20 text-sm disabled:opacity-30"
-                                  >
-                                    +
-                                  </button>
-                                </div>
-                              </div>
-
-                              {pix?.key && (
-                                <PixCopyBox
-                                  pix={pix}
-                                  amountReais={(unitCents * qty) / 100}
-                                  txid={`PRESENTE${g.id}`}
-                                  copiedLabel={copiedLabel}
-                                  onCopy={copyText}
-                                />
-                              )}
-
-                              <div>
-                                <label className="block text-xs font-semibold text-ink">
-                                  Mensagem para os noivos (opcional)
-                                </label>
-                                <input
-                                  value={note}
-                                  onChange={(e) => setNote(e.target.value)}
-                                  maxLength={250}
-                                  placeholder="Deixe um recadinho se quiser..."
-                                  className="field mt-1 py-2 text-sm"
-                                />
-                              </div>
-
-                              <button
-                                type="button"
-                                disabled={submitting}
-                                onClick={() => submitClaim(g, 'quota')}
-                                className="btn-primary min-h-10 w-full text-xs sm:text-sm"
-                              >
-                                {submitting ? 'Enviando...' : 'Avisar os noivos'}
-                              </button>
-                            </>
-                          ) : (
-                            <>
-                              <p className="rounded-lg bg-[#fdf8f1] px-3.5 py-2.5 text-xs leading-relaxed text-ink">
-                                <strong>Marque antes de comprar</strong>, por favor: assim ele fica marcado no seu
-                                nome na hora e ninguém compra repetido. Depois de marcar, mostramos o endereço para entrega e
-                                você tem {HOLD_HOURS}h para confirmar a compra.
-                              </p>
-
-                              {g.storeLinks.length > 0 && (
-                                <div>
-                                  <p className="text-xs font-semibold text-ink">
-                                    {g.storeLinks.length > 1 ? 'Escolha a loja que preferir' : 'Onde encontrar'}
-                                  </p>
-                                  <div className="mt-1.5 flex flex-wrap gap-2">
-                                    {g.storeLinks.map((l) => (
-                                      <a
-                                        key={l.url}
-                                        href={l.url}
-                                        target="_blank"
-                                        rel="noopener noreferrer"
-                                        className="rounded-full border border-ink/20 bg-cream px-3.5 py-1.5 text-xs font-semibold text-ink transition-colors hover:border-brick hover:text-brick"
-                                      >
-                                        {l.label} ↗
-                                      </a>
-                                    ))}
-                                  </div>
-                                  <p className="mt-1.5 text-[0.7rem] text-ink/50">
-                                    Os links são referência: pode comprar em outra loja se achar melhor.
-                                  </p>
-                                </div>
-                              )}
-
-                              <div>
-                                <label className="block text-xs font-semibold text-ink">
-                                  Mensagem para os noivos (opcional)
-                                </label>
-                                <input
-                                  value={note}
-                                  onChange={(e) => setNote(e.target.value)}
-                                  maxLength={250}
-                                  placeholder="Deixe um recadinho se quiser..."
-                                  className="field mt-1 py-2 text-sm"
-                                />
-                              </div>
-
-                              <button
-                                type="button"
-                                disabled={submitting}
-                                onClick={() => submitClaim(g, 'full')}
-                                className="btn-primary min-h-10 w-full text-xs sm:text-sm"
-                              >
-                                {submitting ? 'Salvando...' : 'Vou dar este presente — marcar no meu nome'}
-                              </button>
-                            </>
-                          )}
-                        </div>
-                      )}
-                    </article>
-                  );
-                })}
-
-                {/* Opção discreta de chave Pix livre */}
-                {pix?.key && (
-                  <div className="rounded-xl border border-dashed border-ink/15 bg-[#fbf5ec]/80 p-4">
-                    <div className="flex flex-wrap items-center justify-between gap-3">
-                      <div>
-                        <p className="font-serif text-lg text-ink">Prefere usar nossa chave Pix livremente?</p>
-                        <p className="text-xs text-ink-soft">Qualquer lembrança simbólica é recebida com muito carinho.</p>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => openClaimDrawer('symbolic')}
-                        className="rounded-full border border-ink/20 bg-cream px-3.5 py-1.5 text-xs font-semibold text-ink transition-colors hover:border-brick hover:text-brick"
-                      >
-                        {activeId === 'symbolic' ? 'Fechar' : 'Ver chave Pix'}
-                      </button>
-                    </div>
-
-                    {activeId === 'symbolic' && (
-                      <div className="anim-fade mt-4 space-y-3 border-t border-dashed border-ink/12 pt-3.5">
-                        <PixCopyBox
-                          pix={pix}
-                          amountReais={
-                            symbolicValue && Number(symbolicValue.replace(',', '.')) > 0
-                              ? Number(symbolicValue.replace(',', '.'))
-                              : undefined
-                          }
-                          txid="CARINHONOIVOS"
-                          copiedLabel={copiedLabel}
-                          onCopy={copyText}
-                        />
-
-                        {!guestDisplayName && (
-                          <input
-                            value={manualName}
-                            onChange={(e) => setManualName(e.target.value)}
-                            placeholder="Seu nome (para agradecermos)"
-                            className="field py-2 text-sm"
-                          />
-                        )}
-                        <input
-                          value={note}
-                          onChange={(e) => setNote(e.target.value)}
-                          maxLength={250}
-                          placeholder="Deixar um recadinho pros noivos (opcional)"
-                          className="field py-2 text-sm"
-                        />
-                        <button
-                          type="button"
-                          disabled={submitting}
-                          onClick={() => submitClaim(null)}
-                          className="btn-ghost min-h-10 w-full text-xs"
+            {/* Comprar na loja */}
+            {isStore && gift && (
+              <>
+                <p className="rounded-2xl bg-cream/80 px-4 py-3 text-xs leading-relaxed text-ink ring-1 ring-ink/8">
+                  <strong>Marque aqui antes de comprar</strong>, por favor: assim o presente fica no seu nome e ninguém compra
+                  repetido. Depois mostramos o endereço de entrega, e você tem {HOLD_HOURS}h para confirmar a compra.
+                </p>
+                {gift.storeLinks.length > 0 && (
+                  <div>
+                    <p className="text-xs font-semibold text-ink">
+                      {gift.storeLinks.length > 1 ? 'Escolha a loja que preferir' : 'Onde encontrar'}
+                    </p>
+                    <div className="mt-1.5 flex flex-wrap gap-2">
+                      {gift.storeLinks.map((l) => (
+                        <a
+                          key={l.url}
+                          href={l.url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="rounded-full border border-ink/20 bg-cream px-3.5 py-1.5 text-xs font-semibold text-ink transition-colors hover:border-brick hover:text-brick"
                         >
-                          {submitting ? 'Enviando...' : 'Enviar recadinho aos noivos'}
-                        </button>
-                      </div>
-                    )}
-                  </div>
-                )}
-
-                {externalListUrl && (
-                  <div className="pt-2 text-center">
-                    <a
-                      href={externalListUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="text-xs font-semibold text-brick underline decoration-wavy underline-offset-4"
-                    >
-                      Ver lista externa ↗
-                    </a>
-                  </div>
-                )}
-
-                {myClaims.length > 0 && (
-                  <div className="mt-4 rounded-xl border border-dashed border-ink/15 bg-cream/50 p-3.5 text-xs">
-                    <p className="font-semibold text-ink/60">Registrado por você neste aparelho:</p>
-                    <ul className="mt-1.5 space-y-1">
-                      {myClaims.map((c) => (
-                        <li key={c.claimToken} className="flex items-center justify-between gap-2">
-                          <span className="text-ink/80">
-                            {c.giftTitle}
-                            {c.mode === 'quota' || (c.mode === null && !c.needsAddress && c.giftId !== null)
-                              ? ` · ${c.quantity} cota${c.quantity > 1 ? 's' : ''}`
-                              : ''}
-                            {c.needsAddress && c.status === 'pending' && c.expiresAt && (
-                              <span className="block text-[0.7rem] text-amber-800">
-                                Reservado até {formatWhen(c.expiresAt)} · confirme depois de comprar
-                              </span>
-                            )}
-                            {c.needsAddress && c.status === 'expired' && (
-                              <span className="block text-[0.7rem] text-ink/50">
-                                A reserva expirou e o presente voltou para a lista. Se já comprou, confirme:
-                              </span>
-                            )}
-                            {c.needsAddress && c.status === 'confirmed' && (
-                              <span className="block text-[0.7rem] font-semibold text-emerald-800">Compra confirmada ✓</span>
-                            )}
-                          </span>
-                          <span className="flex shrink-0 items-center gap-2">
-                            {c.needsAddress && c.status !== 'confirmed' && (
-                              <button
-                                type="button"
-                                onClick={() => confirmPurchase(c.claimToken)}
-                                className="rounded-full bg-brick px-2.5 py-1 font-semibold text-cream hover:bg-wine"
-                              >
-                                Já comprei
-                              </button>
-                            )}
-                            {!(c.needsAddress && c.status === 'confirmed') && (
-                              <button
-                                type="button"
-                                onClick={() => undoClaim(c.claimToken)}
-                                className="text-ink/45 underline hover:text-brick"
-                              >
-                                {c.needsAddress ? 'desistir' : 'desmarcar'}
-                              </button>
-                            )}
-                          </span>
-                        </li>
+                          {l.label} ↗
+                        </a>
                       ))}
-                    </ul>
-                    {myClaims.some((c) => c.needsAddress && c.status !== 'expired') && !justReservedTitle && (
-                      <div className="mt-3">
-                        <AddressBox address={deliveryAddress} copiedLabel={copiedLabel} onCopy={copyText} />
-                      </div>
-                    )}
+                    </div>
+                    <p className="mt-1.5 text-[0.7rem] text-ink/50">Os links são referência: pode comprar em outra loja.</p>
                   </div>
                 )}
+              </>
+            )}
+
+            {isMessage && <p className="text-sm leading-relaxed text-ink-soft">{messagePrompt}</p>}
+
+            {/* Nome + recado */}
+            <div className="space-y-3">
+              {!guestDisplayName && (
+                <div>
+                  <label htmlFor="claim-name" className="block text-xs font-semibold text-ink">
+                    Seu nome
+                  </label>
+                  <input
+                    id="claim-name"
+                    value={name}
+                    onChange={(e) => setName(e.target.value)}
+                    placeholder="Nome e sobrenome"
+                    autoComplete="name"
+                    className="field mt-1 py-2.5 text-base"
+                  />
+                </div>
+              )}
+              <div>
+                <label htmlFor="claim-note" className="block text-xs font-semibold text-ink">
+                  {isMessage ? 'Seu recado' : 'Mensagem para os noivos'}{' '}
+                  {!isMessage && <span className="font-normal text-ink/50">(opcional, só se quiser)</span>}
+                </label>
+                <textarea
+                  id="claim-note"
+                  value={note}
+                  onChange={(e) => setNote(e.target.value)}
+                  maxLength={500}
+                  rows={isMessage ? 5 : 3}
+                  placeholder={isMessage ? 'Escreva do seu jeito ♥' : 'Um recadinho, se tiver vontade…'}
+                  className="field mt-1 resize-none py-2.5 text-base leading-relaxed"
+                />
               </div>
+            </div>
+
+            {error && (
+              <p className="rounded-xl bg-brick/10 px-3.5 py-2.5 text-sm font-medium text-wine" role="alert">
+                {error}
+              </p>
+            )}
+
+            <button type="button" disabled={submitting} onClick={submit} className="btn-primary min-h-12 w-full text-sm">
+              {submitting
+                ? 'Enviando…'
+                : isMessage
+                  ? 'Enviar recado'
+                  : isStore
+                    ? 'Vou dar este presente: marcar no meu nome'
+                    : pay === 'card' && cardAllowed
+                      ? `Pagar ${amountCents > 0 ? formatCents(amountCents) : ''} no cartão →`
+                      : amountCents === 0
+                        ? 'Enviar recado'
+                        : 'Já fiz o Pix · avisar os noivos'}
+            </button>
+            {!isStore && !isMessage && (pay === 'pix' || !cardAllowed) && (
+              <p className="-mt-2 text-center text-[0.7rem] text-ink/50">
+                Copie o código acima, pague no app do seu banco e depois toque no botão.
+              </p>
             )}
           </div>
-        </div>
+        )}
       </div>
+    </div>
+  );
+}
+
+function SuccessView({
+  success,
+  deliveryAddress,
+  copiedLabel,
+  onCopy,
+  purchaseConfirmed,
+  onConfirmPurchase,
+  onClose,
+}: {
+  success: Success;
+  deliveryAddress: string | null;
+  copiedLabel: string | null;
+  onCopy: (text: string, tag: string) => void;
+  purchaseConfirmed: boolean;
+  onConfirmPurchase: (token: string) => void;
+  onClose: () => void;
+}) {
+  if (success.kind !== 'store') {
+    return (
+      <div className="mt-6 text-center">
+        <p className="font-hand text-4xl text-brick">obrigado, {success.name}!</p>
+        <p className="mx-auto mt-2 max-w-sm text-sm leading-relaxed text-ink-soft">
+          {success.kind === 'message'
+            ? 'Seu recado chegou pra gente. Muito obrigado pelo carinho ♥'
+            : 'Recebemos o seu aviso. Muito obrigado pelo carinho, de coração ♥'}
+        </p>
+        <button type="button" onClick={onClose} className="btn-ghost mt-5 min-h-11 px-6 text-sm">
+          Voltar para a lista
+        </button>
+      </div>
+    );
+  }
+  return (
+    <div className="mt-5 space-y-3">
+      <p className="rounded-xl border border-emerald-800/20 bg-emerald-50 px-4 py-3 text-sm font-medium text-emerald-950">
+        Prontinho, {success.name}! “{success.title}” está reservado no seu nome e saiu da lista.
+      </p>
+      <AddressBox address={deliveryAddress} highlight copiedLabel={copiedLabel} onCopy={onCopy} />
+      {purchaseConfirmed ? (
+        <p className="rounded-xl bg-cream/80 px-4 py-3 text-sm font-semibold text-emerald-800">Compra confirmada ✓ Obrigado ♥</p>
+      ) : (
+        <ReservationHelp
+          token={success.token}
+          expiresAt={success.expiresAt}
+          copiedLabel={copiedLabel}
+          onCopy={onCopy}
+          onConfirm={() => onConfirmPurchase(success.token)}
+        />
+      )}
+      <button type="button" onClick={onClose} className="btn-ghost min-h-11 w-full text-sm">
+        Voltar para a lista
+      </button>
+    </div>
+  );
+}
+
+function PayOption({ selected, onClick, title, hint }: { selected: boolean; onClick: () => void; title: string; hint: string }) {
+  return (
+    <button
+      type="button"
+      role="radio"
+      aria-checked={selected}
+      onClick={onClick}
+      className={`rounded-2xl px-3.5 py-2.5 text-left ring-1 transition ${
+        selected ? 'bg-cream ring-2 ring-brick' : 'bg-cream/50 ring-ink/12 hover:ring-ink/25'
+      }`}
+    >
+      <span className="block text-sm font-semibold text-ink">{title}</span>
+      <span className="block text-[0.7rem] text-ink/55">{hint}</span>
+    </button>
+  );
+}
+
+function StepBtn({
+  children,
+  label,
+  disabled,
+  onClick,
+}: {
+  children: ReactNode;
+  label: string;
+  disabled: boolean;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      aria-label={label}
+      onClick={onClick}
+      disabled={disabled}
+      className="grid h-10 w-10 place-items-center rounded-full border border-ink/20 bg-cream text-lg text-ink disabled:opacity-30"
+    >
+      {children}
+    </button>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* Meus registros                                                      */
+/* ------------------------------------------------------------------ */
+
+function MyClaims({
+  claims,
+  card,
+  onConfirm,
+  onUndo,
+  onPay,
+  children,
+}: {
+  claims: OwnClaim[];
+  card: boolean;
+  onConfirm: (token: string) => void;
+  onUndo: (c: OwnClaim) => void;
+  onPay: (token: string) => void;
+  children?: ReactNode;
+}) {
+  return (
+    <div className="mt-8 rounded-2xl border border-dashed border-ink/15 bg-cream/50 p-4 text-xs">
+      <p className="font-semibold text-ink/70">Registrado por você neste aparelho</p>
+      <ul className="mt-2 space-y-2.5">
+        {claims.map((c) => (
+          <li key={c.claimToken} className="flex items-start justify-between gap-3">
+            <span className="text-ink/85">
+              {c.isMessage ? '💌 ' : ''}
+              {c.giftTitle}
+              {!c.needsAddress && c.giftId !== null ? ` · ${c.quantity} cota${c.quantity > 1 ? 's' : ''}` : ''}
+              {c.amountCents > 0 && !c.needsAddress ? ` · ${formatCents(c.amountCents)}` : ''}
+              {c.paymentMethod === 'card' && c.status === 'pending' && (
+                <span className="block text-[0.7rem] text-amber-800">Cartão: aguardando o pagamento</span>
+              )}
+              {c.paymentMethod === 'card' && c.status === 'confirmed' && (
+                <span className="block text-[0.7rem] font-semibold text-emerald-800">Pago no cartão ✓</span>
+              )}
+              {c.needsAddress && c.status === 'pending' && c.expiresAt && (
+                <span className="block text-[0.7rem] text-amber-800">
+                  Reservado até {formatWhen(c.expiresAt)} · confirme depois de comprar
+                </span>
+              )}
+              {c.needsAddress && c.status === 'expired' && (
+                <span className="block text-[0.7rem] text-ink/50">
+                  A reserva expirou e o presente voltou para a lista. Se já comprou, confirme:
+                </span>
+              )}
+              {c.needsAddress && c.status === 'confirmed' && (
+                <span className="block text-[0.7rem] font-semibold text-emerald-800">Compra confirmada ✓</span>
+              )}
+            </span>
+            <span className="flex shrink-0 items-center gap-2">
+              {c.paymentMethod === 'card' && c.status === 'pending' && card && (
+                <button
+                  type="button"
+                  onClick={() => onPay(c.claimToken)}
+                  className="rounded-full bg-brick px-2.5 py-1 font-semibold text-cream hover:bg-wine"
+                >
+                  Pagar
+                </button>
+              )}
+              {c.needsAddress && c.status !== 'confirmed' && (
+                <button
+                  type="button"
+                  onClick={() => onConfirm(c.claimToken)}
+                  className="rounded-full bg-brick px-2.5 py-1 font-semibold text-cream hover:bg-wine"
+                >
+                  Já comprei
+                </button>
+              )}
+              {c.status !== 'confirmed' || (c.paymentMethod !== 'card' && !c.needsAddress) ? (
+                <button type="button" onClick={() => onUndo(c)} className="text-ink/45 underline hover:text-brick">
+                  {c.needsAddress || c.paymentMethod === 'card' ? 'desistir' : 'desmarcar'}
+                </button>
+              ) : null}
+            </span>
+          </li>
+        ))}
+      </ul>
+      {children && <div className="mt-3">{children}</div>}
     </div>
   );
 }
@@ -738,7 +1059,7 @@ function ReservationHelp({
 }) {
   const link = typeof window !== 'undefined' ? `${window.location.origin}/presentes?reserva=${encodeURIComponent(token)}` : '';
   return (
-    <div className="mb-4 rounded-xl border border-ink/12 bg-cream/60 p-4 text-left text-sm">
+    <div className="rounded-xl border border-ink/12 bg-cream/60 p-4 text-left text-sm">
       <p className="font-semibold text-ink">⏳ Falta só confirmar a compra</p>
       <p className="mt-1 text-xs leading-relaxed text-ink/70">
         A reserva vale {expiresAt ? `até ${formatWhen(expiresAt)}` : `por ${HOLD_HOURS}h`}. Se não confirmar até lá, o
@@ -760,11 +1081,6 @@ function ReservationHelp({
   );
 }
 
-/** Máximo de cotas que dá para escolher de uma vez (20 = MAX_QUOTA_QTY em lib/repo.ts). */
-function maxQty(g: PublicGift): number {
-  return g.kind === 'hybrid' ? Math.max(1, Math.min(20, g.availableSlots)) : 20;
-}
-
 function AddressBox({
   address,
   highlight = false,
@@ -777,11 +1093,7 @@ function AddressBox({
   onCopy: (text: string, tag: string) => void;
 }) {
   return (
-    <div
-      className={`mb-4 rounded-xl border p-4 text-left text-sm ${
-        highlight ? 'border-brick/30 bg-[#fdf8f1]' : 'border-ink/12 bg-[#fdf8f1]'
-      }`}
-    >
+    <div className={`rounded-xl border p-4 text-left text-sm ${highlight ? 'border-brick/30 bg-[#fdf8f1]' : 'border-ink/12 bg-[#fdf8f1]'}`}>
       <p className="font-semibold text-ink">📦 Endereço para entrega</p>
       {address ? (
         <>
@@ -795,9 +1107,7 @@ function AddressBox({
           </button>
         </>
       ) : (
-        <p className="mt-1.5 text-ink/70">
-          Os noivos ainda vão informar o endereço por aqui. Se preferir, fale direto com eles. 🙂
-        </p>
+        <p className="mt-1.5 text-ink/70">Os noivos ainda vão informar o endereço por aqui. Se preferir, fale direto com eles. 🙂</p>
       )}
     </div>
   );
@@ -828,30 +1138,31 @@ function PixCopyBox({
   const tagKey = `key-${txid}`;
 
   return (
-    <div className="rounded-lg border border-ink/12 bg-[#fdf8f1] p-3 text-xs">
-      <div className="flex flex-wrap items-center justify-between gap-2">
+    <div className="rounded-2xl border border-brick/25 bg-[#fdf8f1] p-4 text-xs">
+      <p className="text-[0.7rem] font-bold tracking-wider text-brick uppercase">Pix · sem taxa</p>
+      {brcode && (
+        <button
+          type="button"
+          onClick={() => onCopy(brcode, tagCode)}
+          className="mt-2 w-full rounded-full bg-brick px-4 py-3 text-sm font-semibold text-cream hover:bg-wine"
+        >
+          {copiedLabel === tagCode
+            ? 'Código copiado ✓ agora cole no app do banco'
+            : `Copiar Pix Copia e Cola${amountReais ? ` (${formatCents(Math.round(amountReais * 100))})` : ''}`}
+        </button>
+      )}
+      <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
         <div className="min-w-0">
-          <p className="text-ink/55">Chave Pix ({pix.receiverName})</p>
+          <p className="text-ink/55">Ou use a chave ({pix.receiverName})</p>
           <p className="font-mono font-semibold break-all text-ink">{pix.key}</p>
         </div>
-        <div className="flex flex-wrap gap-1.5">
-          <button
-            type="button"
-            onClick={() => onCopy(pix.key, tagKey)}
-            className="rounded-full border border-ink/20 px-3 py-1 font-semibold text-ink hover:border-brick hover:text-brick"
-          >
-            {copiedLabel === tagKey ? 'Copiada ✓' : 'Copiar chave'}
-          </button>
-          {brcode && (
-            <button
-              type="button"
-              onClick={() => onCopy(brcode, tagCode)}
-              className="rounded-full bg-brick px-3 py-1 font-semibold text-cream hover:bg-wine"
-            >
-              {copiedLabel === tagCode ? 'Copiado ✓' : 'Pix Copia e Cola'}
-            </button>
-          )}
-        </div>
+        <button
+          type="button"
+          onClick={() => onCopy(pix.key, tagKey)}
+          className="rounded-full border border-ink/20 px-3 py-1 font-semibold text-ink hover:border-brick hover:text-brick"
+        >
+          {copiedLabel === tagKey ? 'Copiada ✓' : 'Copiar chave'}
+        </button>
       </div>
     </div>
   );

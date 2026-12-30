@@ -3,9 +3,13 @@
 import { useActionState, useEffect, useMemo, useRef, useState, useTransition } from 'react';
 import type { InviteWithStatus, Settings } from '@/lib/repo';
 import { maskWhatsapp } from '@/lib/rsvp';
+import { fillMessage, whatsappHref, type MessageKind } from '@/lib/messages';
 import {
   createInviteAction,
+  createInvitesBulkAction,
   deleteInviteAction,
+  markInviteSentAction,
+  updateInvitePhoneAction,
   saveSettingsAction,
   updateInviteCompanionsAction,
   updateInviteLabelAction,
@@ -116,10 +120,21 @@ export function SettingsForm({ settings }: { settings: Settings }) {
   );
 }
 
-type InviteFilter = 'all' | 'pending' | 'responded';
+type InviteFilter = 'all' | 'pending' | 'responded' | 'unsent';
 
-export function InviteManager({ invites }: { invites: InviteWithStatus[] }) {
+export function InviteManager({
+  invites,
+  messages,
+}: {
+  invites: InviteWithStatus[];
+  messages: Record<MessageKind, string>;
+}) {
   const [state, action, pending] = useActionState(createInviteAction, undefined);
+  const [bulkState, bulkAction, bulkPending] = useActionState(createInvitesBulkAction, undefined);
+  const [bulkMode, setBulkMode] = useState(false);
+  const [phoneEditing, setPhoneEditing] = useState<string | null>(null);
+  const [phoneDraft, setPhoneDraft] = useState('');
+  const [phoneError, setPhoneError] = useState<string | null>(null);
   const formRef = useRef<HTMLFormElement>(null);
   const [phoneInput, setPhoneInput] = useState('');
   const [allowFamily, setAllowFamily] = useState(false);
@@ -181,10 +196,16 @@ export function InviteManager({ invites }: { invites: InviteWithStatus[] }) {
   }
 
   function whatsappShareHref(inv: InviteWithStatus) {
-    const url = inviteUrl(inv.code);
-    const msg = `Oi, ${inv.label}! 💌 Preparamos nosso site e convite de casamento com muito carinho pra você.\n\nEncontramos essa forma de tornar o nosso casamento possível. Sabemos que é um formato diferente, mas gostaríamos muito da sua presença!\n\nAcesse pelo seu link especial:\n${url}`;
-    const target = inv.phone ? `https://wa.me/${inv.phone}` : 'https://wa.me/';
-    return `${target}?text=${encodeURIComponent(msg)}`;
+    return whatsappHref(inv.phone, fillMessage(messages.invite, { nome: inv.label, link: inviteUrl(inv.code) }));
+  }
+
+  function savePhone(code: string) {
+    setPhoneError(null);
+    start(async () => {
+      const res = await updateInvitePhoneAction(code, phoneDraft);
+      if (res.error) setPhoneError(res.error);
+      else setPhoneEditing(null);
+    });
   }
 
   const filtered = useMemo(() => {
@@ -192,6 +213,7 @@ export function InviteManager({ invites }: { invites: InviteWithStatus[] }) {
     return invites.filter((inv) => {
       if (filter === 'pending' && inv.responded) return false;
       if (filter === 'responded' && !inv.responded) return false;
+      if (filter === 'unsent' && inv.inviteSentAt) return false;
       if (!term) return true;
       return (
         inv.label.toLowerCase().includes(term) ||
@@ -203,6 +225,7 @@ export function InviteManager({ invites }: { invites: InviteWithStatus[] }) {
 
   const respondedCount = invites.filter((i) => i.responded).length;
   const pendingCount = invites.length - respondedCount;
+  const unsentCount = invites.filter((i) => !i.inviteSentAt).length;
 
   return (
     <div className="rounded-2xl bg-[#fdf8f1] p-5 ring-1 ring-ink/5">
@@ -220,7 +243,68 @@ export function InviteManager({ invites }: { invites: InviteWithStatus[] }) {
         )}
       </div>
 
-      <form ref={formRef} action={action} className="mt-4 space-y-3 rounded-xl border border-ink/10 bg-cream/65 p-4">
+      <div className="mt-4 inline-flex rounded-full bg-ink/5 p-1 text-xs font-semibold">
+        <button
+          type="button"
+          onClick={() => setBulkMode(false)}
+          className={`rounded-full px-3.5 py-1.5 ${!bulkMode ? 'bg-cream text-ink shadow-xs' : 'text-ink/60'}`}
+        >
+          Um por vez
+        </button>
+        <button
+          type="button"
+          onClick={() => setBulkMode(true)}
+          className={`rounded-full px-3.5 py-1.5 ${bulkMode ? 'bg-cream text-ink shadow-xs' : 'text-ink/60'}`}
+        >
+          Colar vários de uma vez
+        </button>
+      </div>
+
+      {bulkMode ? (
+        <form action={bulkAction} className="mt-3 space-y-3 rounded-xl border border-ink/10 bg-cream/65 p-4">
+          <input type="hidden" name="maxCompanions" value={allowFamily ? Math.max(1, Number(familySlots) || 1) : 0} />
+          <label htmlFor="inv-bulk" className="field-label text-xs">
+            Uma pessoa (ou família) por linha: nome e, se tiver, o WhatsApp
+          </label>
+          <textarea
+            id="inv-bulk"
+            name="bulk"
+            rows={7}
+            placeholder={'Tia Joana, (11) 91234-5678\nFamília Souza; 11 98765-4321\nLucas'}
+            className="field py-2.5 font-mono text-sm"
+          />
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <label className="flex items-center gap-2 text-xs text-ink/70">
+              <input
+                type="checkbox"
+                checked={allowFamily}
+                onChange={(e) => setAllowFamily(e.target.checked)}
+                className="h-4 w-4 accent-brick"
+              />
+              Todos podem levar até
+              <input
+                type="number"
+                min={1}
+                max={12}
+                value={familySlots}
+                onChange={(e) => setFamilySlots(e.target.value)}
+                disabled={!allowFamily}
+                className="field w-16 py-1 text-center text-sm"
+              />
+              pessoa(s) extra(s)
+            </label>
+            <button className="btn-primary min-h-10 px-5 text-sm" disabled={bulkPending}>
+              {bulkPending ? 'Criando...' : 'Criar convites'}
+            </button>
+          </div>
+          <p className="text-[0.7rem] text-ink/50">
+            Nomes repetidos (que já existem) são pulados. Depois dá para ajustar cada convite na lista abaixo.
+          </p>
+          {bulkState?.error && <p className="field-error">{bulkState.error}</p>}
+          {bulkState?.ok && <p className="text-sm font-medium text-emerald-800">{bulkState.ok}</p>}
+        </form>
+      ) : (
+      <form ref={formRef} action={action} className="mt-3 space-y-3 rounded-xl border border-ink/10 bg-cream/65 p-4">
         <input type="hidden" name="maxCompanions" value={allowFamily ? Math.max(1, Number(familySlots) || 1) : 0} />
 
         <div className="grid gap-3 sm:grid-cols-2">
@@ -301,9 +385,10 @@ export function InviteManager({ invites }: { invites: InviteWithStatus[] }) {
           </button>
         </div>
       </form>
+      )}
 
-      {state?.error && <p className="field-error">{state.error}</p>}
-      {state?.ok && <p className="mt-2 text-sm font-medium text-emerald-800">{state.ok}</p>}
+      {!bulkMode && state?.error && <p className="field-error">{state.error}</p>}
+      {!bulkMode && state?.ok && <p className="mt-2 text-sm font-medium text-emerald-800">{state.ok}</p>}
 
       {invites.length > 0 && (
         <div className="mt-6">
@@ -319,6 +404,7 @@ export function InviteManager({ invites }: { invites: InviteWithStatus[] }) {
                 ['all', `Todos (${invites.length})`],
                 ['pending', `Faltam (${pendingCount})`],
                 ['responded', `Responderam (${respondedCount})`],
+                ['unsent', `Não enviados (${unsentCount})`],
               ] as const).map(([k, label]) => (
                 <button
                   key={k}
@@ -407,6 +493,16 @@ export function InviteManager({ invites }: { invites: InviteWithStatus[] }) {
                           ✗ não poderá ir
                         </span>
                       )}
+                      {inv.inviteSentAt ? (
+                        <span
+                          className="rounded-full bg-emerald-700/8 px-2.5 py-0.5 text-xs text-emerald-900"
+                          title="Marcado como enviado pelo WhatsApp"
+                        >
+                          📨 enviado {new Date(inv.inviteSentAt).toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' })}
+                        </span>
+                      ) : (
+                        <span className="rounded-full bg-ink/6 px-2.5 py-0.5 text-xs text-ink/55">convite não enviado</span>
+                      )}
                       {inv.giftsCount > 0 && (
                         <span className="rounded-full bg-brick/12 px-2.5 py-0.5 text-xs font-semibold text-brick">
                           🎁 {inv.giftsCount} presente{inv.giftsCount > 1 ? 's' : ''}
@@ -443,6 +539,43 @@ export function InviteManager({ invites }: { invites: InviteWithStatus[] }) {
                       </button>
                     </span>
                     <code className="text-ink/45">/c/{inv.code}</code>
+                    {phoneEditing === inv.code ? (
+                      <form
+                        onSubmit={(e) => {
+                          e.preventDefault();
+                          savePhone(inv.code);
+                        }}
+                        className="flex flex-wrap items-center gap-1.5"
+                      >
+                        <input
+                          autoFocus
+                          type="tel"
+                          value={phoneDraft}
+                          onChange={(e) => setPhoneDraft(maskWhatsapp(e.target.value))}
+                          onKeyDown={(e) => e.key === 'Escape' && setPhoneEditing(null)}
+                          placeholder="(11) 91234-5678"
+                          aria-label={`WhatsApp de ${inv.label}`}
+                          className="field w-40 py-1 text-xs"
+                        />
+                        <button className="rounded-full bg-brick px-2.5 py-1 text-[0.7rem] font-semibold text-cream">salvar</button>
+                        <button type="button" onClick={() => setPhoneEditing(null)} className="text-[0.7rem] underline">
+                          cancelar
+                        </button>
+                        {phoneError && <span className="w-full text-[0.7rem] text-wine">{phoneError}</span>}
+                      </form>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPhoneEditing(inv.code);
+                          setPhoneDraft(inv.phone ? maskWhatsapp(inv.phone.replace(/^55/, '')) : '');
+                          setPhoneError(null);
+                        }}
+                        className="underline decoration-ink/20 underline-offset-2 hover:text-brick"
+                      >
+                        {inv.phone ? `📱 ${maskWhatsapp(inv.phone.replace(/^55/, ''))}` : '+ adicionar WhatsApp'}
+                      </button>
+                    )}
                   </div>
                 </div>
 
@@ -458,6 +591,9 @@ export function InviteManager({ invites }: { invites: InviteWithStatus[] }) {
                     href={whatsappShareHref(inv)}
                     target="_blank"
                     rel="noopener noreferrer"
+                    onClick={() => {
+                      if (!inv.inviteSentAt) setTimeout(() => start(() => markInviteSentAction(inv.code, 'invite', true)), 400);
+                    }}
                     className="rounded-full bg-emerald-800 px-3.5 py-1.5 text-xs font-semibold text-cream transition-opacity hover:opacity-90"
                   >
                     WhatsApp ↗

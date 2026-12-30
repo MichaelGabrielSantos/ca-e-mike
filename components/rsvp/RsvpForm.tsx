@@ -37,6 +37,7 @@ export function RsvpForm({ copy }: { copy: Copy }) {
     invite,
     saveEditToken,
     setGuestRsvpName,
+    setRsvpStatus,
   } = useGuest();
 
   const [phase, setPhase] = useState<Phase>("loading");
@@ -113,6 +114,7 @@ export function RsvpForm({ copy }: { copy: Copy }) {
             });
             setPhase("done");
             setIsUpdate(true);
+            setRsvpStatus(rsvp.attending ? "yes" : "no");
             return;
           }
           if (r.status === 404 && token && !code) {
@@ -128,7 +130,7 @@ export function RsvpForm({ copy }: { copy: Copy }) {
     return () => {
       cancelled = true;
     };
-  }, [ready, invite?.code, setGuestRsvpName]);
+  }, [ready, invite?.code, setGuestRsvpName, setRsvpStatus]);
 
   const max = maxCompanions;
   const companionsCount = extraAdults + children;
@@ -204,6 +206,7 @@ export function RsvpForm({ copy }: { copy: Copy }) {
       }
       saveEditToken(data.editToken);
       setGuestRsvpName(fullName.trim());
+      setRsvpStatus(data.attending ? "yes" : "no");
       setIsUpdate(Boolean(data.updated) || hasPrevious);
       setHasPrevious(true);
       setResult({ attending: data.attending, ...data.summary });

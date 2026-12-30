@@ -4,16 +4,22 @@ import { revalidatePath } from 'next/cache';
 import { checkPassword, clientIp, endSession, isAdmin, startSession, adminConfig } from '@/lib/auth';
 import { clearRateLimit, rateLimit } from '@/lib/db';
 import { describePixKey } from '@/lib/pix';
+import type { MessageKind } from '@/lib/messages';
 import {
   confirmClaimAdmin,
   createGift,
   createInvite,
+  createInvitesBulk,
+  moveGift,
+  setInviteSent,
+  updateGift,
+  updateInvitePhone,
+  type GiftInput,
   deleteGift,
   deleteGiftClaimAdmin,
   deleteInvite,
   deleteRsvp,
   toggleGiftActive,
-  updateGiftStoreLinks,
   type StoreLink,
   updateInviteLabel,
   updateInviteMaxCompanions,
@@ -141,40 +147,65 @@ export async function deleteRsvpAction(id: number): Promise<void> {
   revalidatePath('/admin');
 }
 
-export async function createGiftAction(_prev: ActionState, form: FormData): Promise<ActionState> {
-  await requireAdmin();
+/** "1.000,50" → 1000.5 · "1.000" → 1000 · "1000.5" → 1000.5 · "50" → 50 */
+function num(v: FormDataEntryValue | null): number {
+  const t = String(v ?? '').trim().replace(/[R$\s]/g, '');
+  const n = t.includes(',') || /^\d{1,3}(\.\d{3})+$/.test(t) ? t.replace(/\./g, '').replace(',', '.') : t;
+  return Number(n) || 0;
+}
+
+/** Lê o formulário de presente (o mesmo para criar e editar). */
+function giftInputFromForm(form: FormData, editing: boolean): GiftInput {
   const rawKind = String(form.get('kind') ?? 'quota');
   const kind = rawKind === 'product' || rawKind === 'hybrid' ? rawKind : 'quota';
-  const title = String(form.get('title') ?? '');
-  const description = String(form.get('description') ?? '');
-  const emoji = String(form.get('emoji') ?? '');
-  const priceReais = Number(String(form.get('priceReais') ?? '0').replace(',', '.'));
-  const quotaReais = Number(String(form.get('quotaReais') ?? '0').replace(',', '.'));
-  const totalSlots = Number(form.get('totalSlots') ?? 1);
-  const storeLinks = parseLinksField(form.get('storeLinks'));
-  const imageUrl = String(form.get('imageUrl') ?? '');
+  const image = form.get('imageUrl');
+  return {
+    title: String(form.get('title') ?? ''),
+    description: String(form.get('description') ?? ''),
+    kind,
+    totalReais: num(form.get('totalReais')),
+    quotaCount: Number(form.get('quotaCount') ?? 0),
+    quotaReais: num(form.get('quotaReais')),
+    units: Number(form.get('units') ?? 1),
+    storeLinks: parseLinksField(form.get('storeLinks')),
+    // Na edição, o campo só vem quando a foto foi trocada/removida
+    imageUrl: editing && image === null ? undefined : String(image ?? ''),
+    emoji: String(form.get('emoji') ?? ''),
+  };
+}
 
+export async function createGiftAction(_prev: ActionState, form: FormData): Promise<ActionState> {
+  await requireAdmin();
   try {
-    const gift = await createGift({
-      title,
-      description,
-      kind,
-      priceReais,
-      quotaReais,
-      totalSlots,
-      storeLinks,
-      imageUrl,
-      emoji,
-    });
+    const gift = await createGift(giftInputFromForm(form, false));
     revalidatePath('/admin');
-    const extra =
-      gift.kind === 'hybrid'
-        ? ` — ${gift.totalSlots} cotas de R$ ${(gift.priceCents / 100).toLocaleString('pt-BR')}`
-        : '';
+    revalidatePath('/presentes');
+    const brl = (c: number) => (c / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+    const extra = gift.kind === 'hybrid' ? `: ${gift.totalSlots} cotas de ${brl(gift.priceCents)}` : '';
     return { ok: `Presente adicionado: "${gift.title}"${extra}` };
   } catch (e) {
     return { error: (e as Error).message };
   }
+}
+
+export async function updateGiftAction(_prev: ActionState, form: FormData): Promise<ActionState> {
+  await requireAdmin();
+  const id = Number(form.get('id'));
+  try {
+    await updateGift(id, giftInputFromForm(form, true));
+    revalidatePath('/admin');
+    revalidatePath('/presentes');
+    return { ok: 'Presente atualizado!' };
+  } catch (e) {
+    return { error: (e as Error).message };
+  }
+}
+
+export async function moveGiftAction(id: number, direction: -1 | 1): Promise<void> {
+  await requireAdmin();
+  await moveGift(id, direction === -1 ? -1 : 1);
+  revalidatePath('/admin');
+  revalidatePath('/presentes');
 }
 
 export async function seedSampleGiftAction(): Promise<void> {
@@ -183,8 +214,7 @@ export async function seedSampleGiftAction(): Promise<void> {
     title: 'Coberta para o noivo dormir sempre coberto de razão',
     description: 'Item raríssimo no mercado, mas a gente não perde a esperança.',
     kind: 'quota',
-    priceReais: 50,
-    totalSlots: 6,
+    quotaReais: 50,
     emoji: '🛌',
   });
   revalidatePath('/admin');
@@ -217,20 +247,60 @@ function parseLinksField(raw: FormDataEntryValue | null): StoreLink[] {
   }
 }
 
-export async function updateGiftLinksAction(id: number, links: StoreLink[]): Promise<ActionState> {
-  await requireAdmin();
-  try {
-    await updateGiftStoreLinks(id, links);
-    revalidatePath('/admin');
-    return { ok: 'Links atualizados!' };
-  } catch (e) {
-    return { error: (e as Error).message };
-  }
-}
-
 export async function confirmGiftClaimAction(id: number): Promise<ActionState> {
   await requireAdmin();
   const res = await confirmClaimAdmin(id);
   revalidatePath('/admin');
   return res.ok ? { ok: 'Marcado como comprado.' } : { error: res.error };
+}
+
+export async function saveMessagesAction(_prev: ActionState, form: FormData): Promise<ActionState> {
+  await requireAdmin();
+  const messages = {
+    invite: String(form.get('msg_invite') ?? ''),
+    reminder: String(form.get('msg_reminder') ?? ''),
+    gifts: String(form.get('msg_gifts') ?? ''),
+  };
+  for (const [k, v] of Object.entries(messages)) {
+    if (v.trim() && !v.includes('{link}')) {
+      return { error: `A mensagem "${k === 'invite' ? 'Convite' : k === 'reminder' ? 'Lembrete' : 'Presentes'}" precisa ter {link} em algum lugar.` };
+    }
+  }
+  await updateSettings({ messages });
+  revalidatePath('/admin');
+  return { ok: 'Mensagens salvas!' };
+}
+
+export async function markInviteSentAction(code: string, kind: MessageKind, sent: boolean): Promise<void> {
+  await requireAdmin();
+  if (kind !== 'invite' && kind !== 'reminder' && kind !== 'gifts') return;
+  await setInviteSent(code, kind, sent);
+  revalidatePath('/admin');
+}
+
+export async function updateInvitePhoneAction(code: string, phone: string): Promise<{ error?: string }> {
+  await requireAdmin();
+  try {
+    await updateInvitePhone(code, phone);
+    revalidatePath('/admin');
+    return {};
+  } catch (e) {
+    return { error: (e as Error).message };
+  }
+}
+
+export async function createInvitesBulkAction(_prev: ActionState, form: FormData): Promise<ActionState> {
+  await requireAdmin();
+  const text = String(form.get('bulk') ?? '');
+  const max = Number(form.get('maxCompanions'));
+  if (!Number.isInteger(max) || max < 0 || max > 12) return { error: 'Acompanhantes deve ser entre 0 e 12.' };
+  if (text.length > 20_000) return { error: 'Lista grande demais: mande em partes de até 200 linhas.' };
+  try {
+    const { created, skipped } = await createInvitesBulk(text, max);
+    revalidatePath('/admin');
+    const skip = skipped.length ? ` Pulados (já existiam): ${skipped.slice(0, 8).join(', ')}${skipped.length > 8 ? '…' : ''}.` : '';
+    return { ok: `${created} convite(s) criado(s).${skip}` };
+  } catch (e) {
+    return { error: (e as Error).message };
+  }
 }
