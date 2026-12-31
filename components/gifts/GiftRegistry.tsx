@@ -30,6 +30,7 @@ interface OwnClaim {
   giftId: number | null;
   giftTitle: string;
   isMessage: boolean;
+  isCustom?: boolean;
   quantity: number;
   amountCents: number;
   createdAt: string;
@@ -40,11 +41,12 @@ interface OwnClaim {
   expiresAt: string | null;
 }
 
-type Sheet = { type: 'gift'; giftId: number } | { type: 'free' } | { type: 'message' };
+type Sheet = { type: 'gift'; giftId: number } | { type: 'free' } | { type: 'message' } | { type: 'other' };
 type Pay = 'pix' | 'card';
 type Success =
   | { kind: 'pix'; name: string }
   | { kind: 'message'; name: string }
+  | { kind: 'custom'; name: string; title: string }
   | { kind: 'store'; name: string; title: string; token: string; expiresAt: string | null };
 
 const HOLD_HOURS = 48; // = HOLD_HOURS em lib/repo.ts
@@ -115,6 +117,7 @@ export function GiftRegistry({
   const [card, setCard] = useState(false);
   const [myClaims, setMyClaims] = useState<OwnClaim[]>([]);
   const [deliveryAddress, setDeliveryAddress] = useState<string | null>(null);
+  const [customGifts, setCustomGifts] = useState<string[]>([]);
   const [banner, setBanner] = useState<{ type: 'ok' | 'info' | 'err'; text: string; retryToken?: string } | null>(null);
   const [sheet, setSheet] = useState<Sheet | null>(null);
   const [copiedLabel, setCopiedLabel] = useState<string | null>(null);
@@ -138,6 +141,7 @@ export function GiftRegistry({
         if (data.pix) setPix(data.pix);
         setCard(Boolean(data.card));
         setMyClaims(data.myClaims ?? []);
+        setCustomGifts(Array.isArray(data.customGifts) ? data.customGifts : []);
         // não apaga o endereço recebido logo após reservar (o GET pode ainda não ver a reserva neste aparelho)
         setDeliveryAddress((prev) => data.deliveryAddress ?? prev);
         setLoadError(false);
@@ -263,7 +267,9 @@ export function GiftRegistry({
   async function undoClaim(c: OwnClaim) {
     const question = c.isMessage
       ? 'Apagar este recado?'
-      : c.paymentMethod === 'card'
+      : c.isCustom
+        ? 'Tirar este presente da lista? (Os noivos deixam de ver o registro.)'
+        : c.paymentMethod === 'card'
         ? 'Desistir deste pagamento no cartão?'
         : c.needsAddress
           ? 'Desistir da reserva? O presente volta para a lista.'
@@ -330,6 +336,27 @@ export function GiftRegistry({
         </div>
       ) : (
         <>
+          {pix?.key && (
+            <button
+              type="button"
+              onClick={() => setSheet({ type: 'free' })}
+              className="group mb-5 flex w-full items-center gap-4 rounded-2xl bg-gradient-to-br from-brick to-wine p-4 text-left text-cream shadow-[0_14px_30px_-18px_rgb(52_37_31/0.7)] transition active:scale-[0.99] sm:p-5"
+            >
+              <span className="grid h-12 w-12 shrink-0 place-items-center rounded-full bg-cream/15 text-2xl" aria-hidden="true">
+                💛
+              </span>
+              <span className="min-w-0 flex-1">
+                <span className="block font-serif text-xl leading-tight">Mandar um Pix de qualquer valor</span>
+                <span className="mt-0.5 block text-xs leading-relaxed text-cream/85">
+                  O jeito mais simples: sem taxa e você escolhe o valor. Qualquer quantia é recebida com muito carinho.
+                </span>
+              </span>
+              <span className="shrink-0 rounded-full bg-cream px-3.5 py-2 text-xs font-bold text-brick transition group-hover:bg-white">
+                Ver o Pix
+              </span>
+            </button>
+          )}
+
           {deliveryAddress && (
             <p className="mb-3 text-center text-xs text-ink-soft">
               📦 Vai mandar pela loja?{' '}
@@ -353,20 +380,31 @@ export function GiftRegistry({
             </ul>
           )}
 
-          <div className="mt-6 grid gap-3 sm:grid-cols-2">
+          <div className="mt-6 grid gap-3 sm:grid-cols-3">
             {pix?.key && (
               <button
                 type="button"
                 onClick={() => setSheet({ type: 'free' })}
-                className="group rounded-2xl border border-ink/12 bg-[#fbf5ec] p-4 text-left transition hover:border-brick/40"
+                className="group rounded-2xl border-2 border-brick/35 bg-[#fdf0e4] p-4 text-left transition hover:border-brick/60"
               >
-                <p className="font-serif text-lg text-ink">💛 Valor livre</p>
+                <p className="font-serif text-lg text-ink">💛 Pix de valor livre</p>
                 <p className="mt-0.5 text-xs leading-relaxed text-ink-soft">
-                  Prefere escolher o valor? Qualquer quantia é recebida com muito carinho.
+                  Não achou nada na lista? Mande o valor que quiser, sem taxa.
                 </p>
                 <span className="mt-2 inline-block text-xs font-semibold text-brick group-hover:underline">Ver o Pix →</span>
               </button>
             )}
+            <button
+              type="button"
+              onClick={() => setSheet({ type: 'other' })}
+              className="group rounded-2xl border border-ink/12 bg-[#fbf5ec] p-4 text-left transition hover:border-brick/40"
+            >
+              <p className="font-serif text-lg text-ink">🎁 Outro presente</p>
+              <p className="mt-0.5 text-xs leading-relaxed text-ink-soft">
+                Encontrou algo que não está aqui e quer dar de coração? Conta pra gente.
+              </p>
+              <span className="mt-2 inline-block text-xs font-semibold text-brick group-hover:underline">Contar qual é →</span>
+            </button>
             <button
               type="button"
               onClick={() => setSheet({ type: 'message' })}
@@ -431,6 +469,7 @@ export function GiftRegistry({
           inviteCode={invite?.code}
           editToken={editToken}
           deliveryAddress={deliveryAddress}
+          customGifts={customGifts}
           copiedLabel={copiedLabel}
           onCopy={copyText}
           onClose={() => setSheet(null)}
@@ -512,6 +551,7 @@ function ClaimSheet({
   inviteCode,
   editToken,
   deliveryAddress,
+  customGifts,
   copiedLabel,
   onCopy,
   onClose,
@@ -528,6 +568,7 @@ function ClaimSheet({
   inviteCode?: string;
   editToken: string | null;
   deliveryAddress: string | null;
+  customGifts: string[];
   copiedLabel: string | null;
   onCopy: (text: string, tag: string) => void;
   onClose: () => void;
@@ -541,6 +582,8 @@ function ClaimSheet({
   const [pay, setPay] = useState<Pay>('pix');
   const [qty, setQty] = useState(1);
   const [freeValue, setFreeValue] = useState('');
+  const [customTitle, setCustomTitle] = useState('');
+  const [customUrl, setCustomUrl] = useState('');
   const [name, setName] = useState(guestDisplayName ?? '');
   const [note, setNote] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -571,15 +614,24 @@ function ClaimSheet({
 
   const isStore = gift ? gift.kind === 'product' || (gift.kind === 'hybrid' && mode === 'full') : false;
   const isMessage = sheet.type === 'message';
+  const isOther = sheet.type === 'other';
   const maxQty = gift?.kind === 'hybrid' ? Math.max(1, Math.min(MAX_QTY, gift.availableSlots)) : MAX_QTY;
-  const amountCents = gift ? (isStore ? 0 : gift.priceCents * qty) : Math.round(parseMoney(freeValue) * 100);
-  const cardAllowed = card && !isStore && !isMessage;
+  const amountCents = gift ? (isStore ? 0 : gift.priceCents * qty) : isOther ? 0 : Math.round(parseMoney(freeValue) * 100);
+  const cardAllowed = card && !isStore && !isMessage && !isOther;
 
   async function submit() {
     setError(null);
     const chosenName = name.trim();
     if (chosenName.length < 2) {
       setError('Escreve seu nome rapidinho, pra gente saber de quem veio 🙂');
+      return;
+    }
+    if (isOther && customTitle.trim().length < 2) {
+      setError('Conta pra gente qual é o presente 🙂');
+      return;
+    }
+    if (isOther && customUrl.trim() && !/^https?:\/\//i.test(customUrl.trim())) {
+      setError('O link precisa começar com http:// ou https:// (ou deixe em branco).');
       return;
     }
     if (isMessage && note.trim().length < 2) {
@@ -606,7 +658,8 @@ function ClaimSheet({
           quantity: gift && !isStore ? qty : 1,
           mode: gift?.kind === 'hybrid' ? mode : undefined,
           payment: usingCard ? 'card' : 'pix',
-          symbolicAmountReais: gift ? undefined : isMessage ? 0 : amountCents / 100,
+          symbolicAmountReais: gift || isOther ? undefined : isMessage ? 0 : amountCents / 100,
+          custom: isOther ? { title: customTitle.trim(), url: customUrl.trim() } : undefined,
           note: note.trim() || undefined,
           inviteCode,
           editToken: editToken ?? undefined,
@@ -624,7 +677,9 @@ function ClaimSheet({
         window.location.href = data.checkoutUrl;
         return; // segue para o Mercado Pago
       }
-      if (data.needsAddress && gift) {
+      if (isOther) {
+        setSuccess({ kind: 'custom', name: chosenName, title: customTitle.trim() });
+      } else if (data.needsAddress && gift) {
         setSuccess({ kind: 'store', name: chosenName, title: gift.title, token: data.claimToken, expiresAt: data.expiresAt ?? null });
       } else {
         setSuccess({ kind: isMessage || amountCents === 0 ? 'message' : 'pix', name: chosenName });
@@ -637,7 +692,13 @@ function ClaimSheet({
     }
   }
 
-  const title = gift ? gift.title : isMessage ? 'Deixar um recado' : 'Presente de valor livre';
+  const title = gift
+    ? gift.title
+    : isMessage
+      ? 'Deixar um recado'
+      : isOther
+        ? 'Outro presente, do seu jeito'
+        : 'Pix de valor livre';
 
   return (
     <div className="fixed inset-0 z-[80] flex items-end justify-center sm:items-center sm:p-6" role="presentation">
@@ -710,8 +771,54 @@ function ClaimSheet({
               </div>
             )}
 
+            {/* Presente por conta própria */}
+            {isOther && (
+              <>
+                <p className="text-sm leading-relaxed text-ink-soft">
+                  Achou algo que tem a nossa cara e quer dar de coração? Conta pra gente o que é. Assim a gente sabe, e
+                  ninguém mais dá o mesmo.
+                </p>
+                <div>
+                  <label htmlFor="custom-title" className="block text-xs font-semibold text-ink">
+                    O que você vai dar?
+                  </label>
+                  <input
+                    id="custom-title"
+                    value={customTitle}
+                    onChange={(e) => setCustomTitle(e.target.value)}
+                    maxLength={120}
+                    placeholder="Ex.: Jogo de taças de vinho"
+                    className="field mt-1 py-2.5 text-base"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="custom-url" className="block text-xs font-semibold text-ink">
+                    Link do produto <span className="font-normal text-ink/50">(opcional)</span>
+                  </label>
+                  <input
+                    id="custom-url"
+                    value={customUrl}
+                    onChange={(e) => setCustomUrl(e.target.value)}
+                    inputMode="url"
+                    placeholder="https://…"
+                    className="field mt-1 py-2.5 text-base"
+                  />
+                </div>
+                {customGifts.length > 0 && (
+                  <div className="rounded-xl bg-cream/80 px-4 py-3 text-xs leading-relaxed text-ink/75 ring-1 ring-ink/8">
+                    <p className="font-semibold text-ink">Outros convidados já vão dar (fora da lista):</p>
+                    <p className="mt-1">{customGifts.join(' · ')}</p>
+                  </div>
+                )}
+                <p className="text-[0.7rem] leading-relaxed text-ink/50">
+                  Para ninguém repetir, o nome do presente aparece aqui para os outros convidados (sem o seu nome).
+                </p>
+                {deliveryAddress && <AddressBox address={deliveryAddress} copiedLabel={copiedLabel} onCopy={onCopy} />}
+              </>
+            )}
+
             {/* Cotas / valor livre */}
-            {!isStore && !isMessage && (
+            {!isStore && !isMessage && !isOther && (
               <>
                 {gift ? (
                   <div className="flex items-center justify-between gap-3 rounded-2xl bg-cream/80 px-4 py-3 ring-1 ring-ink/8">
@@ -868,7 +975,9 @@ function ClaimSheet({
                 ? 'Enviando…'
                 : isMessage
                   ? 'Enviar recado'
-                  : isStore
+                  : isOther
+                    ? 'Registrar meu presente'
+                    : isStore
                     ? 'Vou dar este presente: marcar no meu nome'
                     : pay === 'card' && cardAllowed
                       ? `Pagar ${amountCents > 0 ? formatCents(amountCents) : ''} no cartão →`
@@ -876,7 +985,7 @@ function ClaimSheet({
                         ? 'Enviar recado'
                         : 'Já fiz o Pix · avisar os noivos'}
             </button>
-            {!isStore && !isMessage && (pay === 'pix' || !cardAllowed) && (
+            {!isStore && !isMessage && !isOther && (pay === 'pix' || !cardAllowed) && (
               <p className="-mt-2 text-center text-[0.7rem] text-ink/50">
                 Copie o código acima, pague no app do seu banco e depois toque no botão.
               </p>
@@ -905,6 +1014,25 @@ function SuccessView({
   onConfirmPurchase: (token: string) => void;
   onClose: () => void;
 }) {
+  if (success.kind === 'custom') {
+    return (
+      <div className="mt-5 space-y-3">
+        <p className="rounded-xl border border-emerald-800/20 bg-emerald-50 px-4 py-3 text-sm font-medium text-emerald-950">
+          Que carinho, {success.name}! Anotamos “{success.title}”. Muito obrigado, de coração ♥
+        </p>
+        <AddressBox
+          address={deliveryAddress}
+          highlight
+          hint="Se for mandar entregue, é só usar este endereço."
+          copiedLabel={copiedLabel}
+          onCopy={onCopy}
+        />
+        <button type="button" onClick={onClose} className="btn-ghost min-h-11 w-full text-sm">
+          Voltar para a lista
+        </button>
+      </div>
+    );
+  }
   if (success.kind !== 'store') {
     return (
       <div className="mt-6 text-center">
@@ -1011,8 +1139,9 @@ function MyClaims({
         {claims.map((c) => (
           <li key={c.claimToken} className="flex items-start justify-between gap-3">
             <span className="text-ink/85">
-              {c.isMessage ? '💌 ' : ''}
+              {c.isMessage ? '💌 ' : c.isCustom ? '🎁 ' : ''}
               {c.giftTitle}
+              {c.isCustom && <span className="block text-[0.7rem] text-ink/55">Presente por conta própria · obrigado ♥</span>}
               {!c.needsAddress && c.giftId !== null ? ` · ${c.quantity} cota${c.quantity > 1 ? 's' : ''}` : ''}
               {c.amountCents > 0 && !c.needsAddress ? ` · ${formatCents(c.amountCents)}` : ''}
               {c.paymentMethod === 'card' && c.status === 'pending' && (
@@ -1031,7 +1160,7 @@ function MyClaims({
                   A reserva expirou e o presente voltou para a lista. Se já comprou, confirme:
                 </span>
               )}
-              {c.needsAddress && c.status === 'confirmed' && (
+              {c.needsAddress && !c.isCustom && c.status === 'confirmed' && (
                 <span className="block text-[0.7rem] font-semibold text-emerald-800">Compra confirmada ✓</span>
               )}
             </span>
@@ -1045,7 +1174,7 @@ function MyClaims({
                   Pagar
                 </button>
               )}
-              {c.needsAddress && c.status !== 'confirmed' && (
+              {c.needsAddress && !c.isCustom && c.status !== 'confirmed' && (
                 <button
                   type="button"
                   onClick={() => onConfirm(c.claimToken)}
@@ -1054,9 +1183,9 @@ function MyClaims({
                   Já comprei
                 </button>
               )}
-              {c.status !== 'confirmed' || (c.paymentMethod !== 'card' && !c.needsAddress) ? (
+              {c.status !== 'confirmed' || c.isCustom || (c.paymentMethod !== 'card' && !c.needsAddress) ? (
                 <button type="button" onClick={() => onUndo(c)} className="text-ink/45 underline hover:text-brick">
-                  {c.needsAddress || c.paymentMethod === 'card' ? 'desistir' : 'desmarcar'}
+                  {(c.needsAddress && !c.isCustom) || c.paymentMethod === 'card' ? 'desistir' : 'desmarcar'}
                 </button>
               ) : null}
             </span>

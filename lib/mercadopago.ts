@@ -1,25 +1,75 @@
 /**
  * Pagamento com cartão via Mercado Pago Checkout Pro (sem SDK, só fetch).
  *
- * Configuração: variável de ambiente MP_ACCESS_TOKEN com o "Access Token" de PRODUÇÃO
- * (Mercado Pago Developers → Suas integrações → Credenciais de produção).
- * Sem a variável, a opção de cartão simplesmente não aparece no site.
+ * Configuração: o "Access Token" de PRODUÇÃO é colado no painel /admin (Configurações → Cartão)
+ * e fica criptografado no banco. A variável MP_ACCESS_TOKEN na Vercel continua valendo como alternativa.
+ * Sem token, a opção de cartão simplesmente não aparece no site.
  *
  * Segurança: o status do pagamento nunca vem do navegador nem do corpo do webhook;
  * sempre consultamos a API do Mercado Pago com o nosso token antes de marcar como pago.
  */
+
+import { readMercadoPagoToken } from './mpToken';
 
 const API = 'https://api.mercadopago.com';
 
 /** Tempo que uma cota paga no cartão fica reservada esperando o pagamento. */
 export const CARD_HOLD_MINUTES = 60;
 
-function token(): string {
-  return (process.env.MP_ACCESS_TOKEN ?? '').trim();
+let cached: { token: string; at: number } | null = null;
+
+/** Token do painel (banco) ou, na falta dele, da variável de ambiente. Cache curto por instância. */
+async function token(): Promise<string> {
+  if (cached && Date.now() - cached.at < 30_000) return cached.token;
+  let t = '';
+  try {
+    t = (await readMercadoPagoToken()).token ?? '';
+  } catch {
+    /* sem banco: cai para a variável de ambiente */
+  }
+  if (!t) t = (process.env.MP_ACCESS_TOKEN ?? '').trim();
+  cached = { token: t, at: Date.now() };
+  return t;
 }
 
-export function mercadoPagoEnabled(): boolean {
-  return token().length > 10;
+export function clearMercadoPagoCache(): void {
+  cached = null;
+}
+
+export async function mercadoPagoEnabled(): Promise<boolean> {
+  return (await token()).length > 10;
+}
+
+export function looksLikeAccessToken(t: string): boolean {
+  return /^(APP_USR|TEST)-[A-Za-z0-9_-]{20,200}$/.test(t);
+}
+
+/** Confere o token direto no Mercado Pago e devolve a conta dona dele. */
+export async function verifyAccessToken(
+  t: string,
+): Promise<{ ok: true; account: string; live: boolean } | { ok: false; error: string }> {
+  if (!looksLikeAccessToken(t)) {
+    return { ok: false, error: 'Isso não parece um Access Token. Ele começa com APP_USR- (produção) ou TEST- (teste).' };
+  }
+  try {
+    const res = await fetch(`${API}/users/me`, {
+      headers: { Authorization: `Bearer ${t}` },
+      cache: 'no-store',
+      signal: AbortSignal.timeout(10_000),
+    });
+    if (res.status === 401 || res.status === 403) {
+      return { ok: false, error: 'O Mercado Pago recusou esse token. Copie de novo o Access Token (não a Public Key).' };
+    }
+    if (!res.ok) return { ok: false, error: 'Não foi possível falar com o Mercado Pago agora. Tente de novo em instantes.' };
+    const u = (await res.json()) as { id?: number; nickname?: string; email?: string; site_id?: string };
+    if (u.site_id && u.site_id !== 'MLB') {
+      return { ok: false, error: 'Essa conta do Mercado Pago não é do Brasil (os pagamentos são em reais).' };
+    }
+    const account = [u.nickname, u.email].filter(Boolean).join(' · ') || `conta ${u.id ?? ''}`.trim();
+    return { ok: true, account, live: t.startsWith('APP_USR-') };
+  } catch {
+    return { ok: false, error: 'Não foi possível falar com o Mercado Pago agora. Tente de novo em instantes.' };
+  }
 }
 
 export interface CheckoutInput {
@@ -33,7 +83,7 @@ export interface CheckoutInput {
 export class PaymentProviderError extends Error {}
 
 export async function createCheckout(input: CheckoutInput): Promise<{ url: string; preferenceId: string }> {
-  if (!mercadoPagoEnabled()) throw new PaymentProviderError('Cartão não configurado.');
+  if (!(await mercadoPagoEnabled())) throw new PaymentProviderError('Cartão não configurado.');
   const amount = Math.round(input.amountCents) / 100;
   if (!(amount >= 1)) throw new PaymentProviderError('Valor inválido para pagamento.');
 
@@ -87,10 +137,10 @@ export async function createCheckout(input: CheckoutInput): Promise<{ url: strin
   return { url: data.init_point, preferenceId: data.id };
 }
 
-function postPreference(body: unknown): Promise<Response> {
+async function postPreference(body: unknown): Promise<Response> {
   return fetch(`${API}/checkout/preferences`, {
     method: 'POST',
-    headers: { Authorization: `Bearer ${token()}`, 'Content-Type': 'application/json' },
+    headers: { Authorization: `Bearer ${await token()}`, 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
     cache: 'no-store',
   });
@@ -106,10 +156,10 @@ export interface ProviderPayment {
 
 /** Consulta o pagamento direto na API (fonte da verdade). null = não encontrado. */
 export async function getPayment(paymentId: string): Promise<ProviderPayment | null> {
-  if (!mercadoPagoEnabled()) return null;
+  if (!(await mercadoPagoEnabled())) return null;
   if (!/^\d{1,20}$/.test(paymentId)) return null;
   const res = await fetch(`${API}/v1/payments/${paymentId}`, {
-    headers: { Authorization: `Bearer ${token()}` },
+    headers: { Authorization: `Bearer ${await token()}` },
     cache: 'no-store',
   });
   if (res.status === 404) return null;

@@ -12,6 +12,8 @@ import {
 } from '@/lib/repo';
 import { formatBRL } from '@/lib/rsvp';
 import { mercadoPagoEnabled } from '@/lib/mercadopago';
+import { readMercadoPagoToken } from '@/lib/mpToken';
+import { MercadoPagoSettings, type MpStatus } from './MercadoPagoSettings';
 import { wedding } from '@/content/wedding';
 import { LoginForm } from './LoginForm';
 import { RsvpTable } from './RsvpTable';
@@ -30,13 +32,20 @@ export default async function AdminPage() {
   if (!isDbConfigured() || !adminConfig().configured) return <SetupNeeded db={isDbConfigured()} auth={adminConfig().configured} />;
   if (!(await isAdmin())) return <LoginForm />;
 
-  const [rsvps, invites, settings, gifts, giftClaims] = await Promise.all([
+  const [rsvps, invites, settings, gifts, giftClaims, mpStored, cardEnabled] = await Promise.all([
     listRsvps(),
     listInvites(),
     getSettings(),
     listAllGiftsAdmin(),
     listGiftClaimsAdmin(),
+    readMercadoPagoToken().catch(() => ({ token: null, unreadable: false, account: '' })),
+    mercadoPagoEnabled(),
   ]);
+  const mpStatus: MpStatus = {
+    source: mpStored.token ? 'painel' : (process.env.MP_ACCESS_TOKEN ?? '').trim().length > 10 ? 'vercel' : null,
+    account: mpStored.account,
+    unreadable: mpStored.unreadable,
+  };
   const stats = computeStats(rsvps);
   const messages = effectiveMessages(settings);
 
@@ -90,6 +99,7 @@ export default async function AdminPage() {
           ['#respostas', 'Respostas'],
           ['#presentes', 'Presentes'],
           ['#config', 'Configurações'],
+          ['#cartao', '💳 Cartão'],
         ].map(([href, label]) => (
           <a key={href} href={href} className="shrink-0 rounded-full px-3 py-1.5 text-ink/70 ring-1 ring-ink/10 hover:text-brick hover:ring-brick">
             {label}
@@ -117,12 +127,15 @@ export default async function AdminPage() {
 
       {/* Gestão da Lista de Presentes e Cotas */}
       <section id="presentes" className="mt-12 scroll-mt-16">
-        <GiftAdminManager gifts={gifts} claims={giftClaims} cardEnabled={mercadoPagoEnabled()} />
+        <GiftAdminManager gifts={gifts} claims={giftClaims} cardEnabled={cardEnabled} />
       </section>
 
       {/* Configurações e Pix */}
       <section id="config" className="mt-12 max-w-2xl scroll-mt-16">
         <SettingsForm settings={settings} />
+        <div className="mt-6">
+          <MercadoPagoSettings status={mpStatus} />
+        </div>
       </section>
 
       <p className="mt-12 text-xs leading-relaxed text-ink/45">

@@ -127,7 +127,10 @@ export interface GiftClaimRecord {
   claimToken: string;
   giftId: number | null;
   giftTitle: string | null;
-  giftKind: GiftKind | 'symbolic_pix';
+  /** symbolic_pix = valor livre ou recado · custom = presente que a pessoa encontrou fora da lista */
+  giftKind: GiftKind | 'symbolic_pix' | 'custom';
+  customTitle: string | null;
+  customUrl: string | null;
   mode: ClaimMode | null;
   paymentMethod: PaymentMethod | null;
   paymentRef: string | null;
@@ -967,6 +970,8 @@ export async function claimGift(params: {
   /** Cotas e Pix livre: 'pix' (padrão) ou 'card' (Mercado Pago) */
   payment?: PaymentMethod;
   symbolicAmountReais?: number;
+  /** Presente que a pessoa encontrou por conta própria (fora da lista) */
+  custom?: { title?: string; url?: string };
   note?: string;
   inviteCode?: string;
   editToken?: string;
@@ -990,6 +995,34 @@ export async function claimGift(params: {
   const note = params.note ? params.note.trim().slice(0, 500) || null : null;
   const claimToken = newEditToken();
   const wantsCard = params.payment === 'card';
+
+  // Caso 0: presente por conta própria. Só registra (sem reserva nem pagamento) e mostra o endereço.
+  if (params.giftId === null && params.custom) {
+    const title = String(params.custom.title ?? '').trim().replace(/\s+/g, ' ').slice(0, 120);
+    if (title.length < 2) return { ok: false, status: 422, error: 'Conta pra gente qual é o presente 🙂' };
+    const rawUrl = String(params.custom.url ?? '').trim();
+    if (rawUrl && !/^https?:\/\/[^\s]+$/i.test(rawUrl)) {
+      return { ok: false, status: 422, error: 'O link precisa começar com http:// ou https:// (ou deixe em branco).' };
+    }
+    const url = rawUrl ? rawUrl.slice(0, 1000) : null;
+    await sql()`
+      INSERT INTO gift_claims (claim_token, gift_id, invite_code, guest_name, quantity, amount_cents, note, mode,
+                               custom_title, custom_url, confirmed_at)
+      VALUES (${claimToken}, NULL, ${identity.inviteCode}, ${identity.guestName}, 1, 0, ${note}, 'custom',
+              ${title}, ${url}, now())
+    `;
+    return {
+      ok: true,
+      claimToken,
+      giftId: null,
+      giftTitle: title,
+      quantity: 1,
+      amountCents: 0,
+      paymentMethod: null,
+      needsAddress: true,
+      expiresAt: null,
+    };
+  }
 
   // Caso 1: Pix livre (valor escolhido pela pessoa) ou só um recado (valor 0)
   if (params.giftId === null) {
@@ -1154,7 +1187,7 @@ export async function listOwnClaims(opts: { inviteCode?: string; claimTokens?: s
 
   const rows = (await sql()`
     SELECT c.claim_token, c.gift_id, c.quantity, c.amount_cents, c.created_at, c.confirmed_at, c.hold_until, c.mode,
-           c.payment_method, g.kind AS gift_kind, g.title AS gift_title
+           c.payment_method, c.custom_title, g.kind AS gift_kind, g.title AS gift_title
     FROM gift_claims c
     LEFT JOIN gifts g ON g.id = c.gift_id
     WHERE (${code}::text IS NOT NULL AND c.invite_code = ${code})
@@ -1170,6 +1203,7 @@ export async function listOwnClaims(opts: { inviteCode?: string; claimTokens?: s
     hold_until: string | Date | null;
     mode: string | null;
     payment_method: string | null;
+    custom_title: string | null;
     gift_kind: string | null;
     gift_title: string | null;
   }[];
@@ -1177,16 +1211,20 @@ export async function listOwnClaims(opts: { inviteCode?: string; claimTokens?: s
   return rows
     .map((r) => {
       const paymentMethod = (r.payment_method === 'card' || r.payment_method === 'pix' ? r.payment_method : null) as PaymentMethod | null;
-      const isMessage = r.gift_id === null && r.amount_cents === 0;
+      const isCustom = r.mode === 'custom';
+      const isMessage = r.gift_id === null && r.amount_cents === 0 && !isCustom;
       return {
         claimToken: r.claim_token,
         giftId: r.gift_id,
-        giftTitle: r.gift_title ?? (isMessage ? 'Recado para os noivos' : 'Presente em dinheiro'),
+        giftTitle: isCustom
+          ? r.custom_title ?? 'Presente por conta própria'
+          : r.gift_title ?? (isMessage ? 'Recado para os noivos' : 'Presente em dinheiro'),
         isMessage,
+        isCustom,
         mode: (r.mode === 'full' || r.mode === 'quota' ? r.mode : null) as ClaimMode | null,
         paymentMethod,
         /** Reserva de algo a comprar na loja (precisa do endereço de entrega) */
-        needsAddress: r.gift_kind === 'product' || r.mode === 'full',
+        needsAddress: r.gift_kind === 'product' || r.mode === 'full' || isCustom,
         ...claimStatus(r.confirmed_at, r.hold_until),
         quantity: r.quantity,
         amountCents: r.amount_cents,
@@ -1195,6 +1233,17 @@ export async function listOwnClaims(opts: { inviteCode?: string; claimTokens?: s
     })
     // Tentativa de cartão que não foi paga não interessa ao convidado
     .filter((c) => !(c.paymentMethod === 'card' && c.status === 'expired'));
+}
+
+/** Nomes dos presentes "por conta própria" já registrados (sem quem deu), para ninguém repetir. */
+export async function listCustomGiftTitles(): Promise<string[]> {
+  await ensureSchema();
+  const rows = (await sql()`
+    SELECT custom_title FROM gift_claims
+    WHERE mode = 'custom' AND custom_title IS NOT NULL
+    ORDER BY created_at DESC LIMIT 60
+  `) as { custom_title: string }[];
+  return rows.map((r) => r.custom_title);
 }
 
 export type ConfirmResult = { ok: true } | { ok: false; status: number; error: string };
@@ -1422,6 +1471,8 @@ export async function listGiftClaimsAdmin(): Promise<GiftClaimRecord[]> {
       c.mode,
       c.payment_method,
       c.payment_ref,
+      c.custom_title,
+      c.custom_url,
       c.confirmed_at,
       c.hold_until,
       c.created_at
@@ -1444,6 +1495,8 @@ export async function listGiftClaimsAdmin(): Promise<GiftClaimRecord[]> {
     mode: string | null;
     payment_method: string | null;
     payment_ref: string | null;
+    custom_title: string | null;
+    custom_url: string | null;
     confirmed_at: string | Date | null;
     hold_until: string | Date | null;
     created_at: string | Date;
@@ -1455,7 +1508,9 @@ export async function listGiftClaimsAdmin(): Promise<GiftClaimRecord[]> {
     claimToken: r.claim_token,
     giftId: r.gift_id,
     giftTitle: r.gift_title,
-    giftKind: r.gift_id === null ? 'symbolic_pix' : parseKind(r.gift_kind ?? 'quota'),
+    giftKind: r.mode === 'custom' ? 'custom' : r.gift_id === null ? 'symbolic_pix' : parseKind(r.gift_kind ?? 'quota'),
+    customTitle: r.custom_title,
+    customUrl: r.custom_url,
     mode: r.mode === 'full' || r.mode === 'quota' ? r.mode : null,
     paymentMethod: r.payment_method === 'card' || r.payment_method === 'pix' ? r.payment_method : null,
     paymentRef: r.payment_ref,

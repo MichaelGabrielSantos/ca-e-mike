@@ -6,6 +6,7 @@ import {
   claimGift,
   confirmOwnClaim,
   getSettings,
+  listCustomGiftTitles,
   listOwnClaims,
   listPublicGifts,
   type ClaimGiftResult,
@@ -24,10 +25,12 @@ export async function GET(req: Request) {
     .filter(Boolean);
 
   try {
-    const [gifts, settings, myClaims] = await Promise.all([
+    const [gifts, settings, myClaims, customGifts, card] = await Promise.all([
       listPublicGifts(),
       getSettings(),
       listOwnClaims({ inviteCode: inviteCode || undefined, claimTokens }),
+      listCustomGiftTitles(),
+      mercadoPagoEnabled(),
     ]);
 
     return NextResponse.json({
@@ -41,13 +44,15 @@ export async function GET(req: Request) {
         : null,
       myClaims,
       /** Pagamento com cartão (Mercado Pago) disponível? */
-      card: mercadoPagoEnabled(),
+      card,
+      /** Presentes fora da lista já registrados (só o nome), para ninguém repetir */
+      customGifts,
       // Endereço de entrega visível para quem tem o link da lista (decisão dos noivos: evita dúvida)
       deliveryAddress: settings.deliveryAddress || null,
     });
   } catch (err) {
     if (err instanceof DbNotConfiguredError) {
-      return NextResponse.json({ gifts: [], pix: null, myClaims: [], card: false, deliveryAddress: null, unavailable: true });
+      return NextResponse.json({ gifts: [], pix: null, myClaims: [], card: false, customGifts: [], deliveryAddress: null, unavailable: true });
     }
     console.error('[gifts GET]', err);
     return NextResponse.json({ error: 'Erro ao carregar a lista.' }, { status: 500 });
@@ -65,6 +70,7 @@ export async function POST(req: Request) {
       mode?: string;
       payment?: string;
       symbolicAmountReais?: number;
+      custom?: { title?: string; url?: string };
       note?: string;
       inviteCode?: string;
       editToken?: string;
@@ -88,8 +94,12 @@ export async function POST(req: Request) {
       giftId: body.giftId ?? null,
       quantity: body.quantity,
       mode: body.mode === 'full' ? 'full' : body.mode === 'quota' ? 'quota' : undefined,
-      payment: body.payment === 'card' && mercadoPagoEnabled() ? 'card' : 'pix',
+      payment: body.payment === 'card' && (await mercadoPagoEnabled()) ? 'card' : 'pix',
       symbolicAmountReais: body.symbolicAmountReais,
+      custom:
+        body.custom && typeof body.custom === 'object'
+          ? { title: String(body.custom.title ?? ''), url: String(body.custom.url ?? '') }
+          : undefined,
       note: body.note,
       inviteCode: body.inviteCode,
       editToken: body.editToken,

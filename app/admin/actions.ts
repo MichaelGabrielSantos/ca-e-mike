@@ -304,3 +304,41 @@ export async function createInvitesBulkAction(_prev: ActionState, form: FormData
     return { error: (e as Error).message };
   }
 }
+
+/* ------------------------------------------------------------------ */
+/* Cartão (Mercado Pago)                                               */
+/* ------------------------------------------------------------------ */
+
+export async function saveMercadoPagoAction(_prev: ActionState, form: FormData): Promise<ActionState> {
+  await requireAdmin();
+  const { verifyAccessToken, clearMercadoPagoCache } = await import('@/lib/mercadopago');
+  const { saveMercadoPagoToken } = await import('@/lib/mpToken');
+  const token = String(form.get('token') ?? '').replace(/\s+/g, '');
+  if (!token) return { error: 'Cole o Access Token.' };
+  const check = await verifyAccessToken(token);
+  if (!check.ok) return { error: check.error };
+  try {
+    await saveMercadoPagoToken(token, `${check.account}${check.live ? '' : ' (modo teste)'}`);
+  } catch (e) {
+    return { error: (e as Error).message };
+  }
+  clearMercadoPagoCache();
+  revalidatePath('/admin');
+  revalidatePath('/presentes');
+  return {
+    ok: check.live
+      ? `Pronto! Cartão ligado na conta ${check.account}.`
+      : `Token de TESTE salvo (${check.account}). Só funciona com cartões de teste; para valer, use o de produção (APP_USR-).`,
+  };
+}
+
+export async function removeMercadoPagoAction(): Promise<ActionState> {
+  await requireAdmin();
+  const { clearMercadoPagoCache } = await import('@/lib/mercadopago');
+  const { clearMercadoPagoToken } = await import('@/lib/mpToken');
+  await clearMercadoPagoToken();
+  clearMercadoPagoCache();
+  revalidatePath('/admin');
+  revalidatePath('/presentes');
+  return { ok: 'Cartão desligado. O token foi apagado do site.' };
+}

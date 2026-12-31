@@ -12,7 +12,7 @@ export const dynamic = 'force-dynamic';
  * Formatos aceitos: JSON { type: 'payment', data: { id } }, ?type=payment&data.id=…, ?topic=payment&id=…
  */
 export async function POST(req: Request) {
-  if (!mercadoPagoEnabled()) return NextResponse.json({ ok: true });
+  if (!(await mercadoPagoEnabled())) return NextResponse.json({ ok: true });
   const url = new URL(req.url);
   let body: { type?: string; action?: string; topic?: string; data?: { id?: string | number } } = {};
   try {
@@ -55,7 +55,7 @@ export async function GET(req: Request) {
     if (!allowed) return NextResponse.json({ error: 'Muitas tentativas. Aguarde um pouquinho.' }, { status: 429 });
 
     let providerStatus: string | null = null;
-    if (/^\d{1,20}$/.test(paymentId) && mercadoPagoEnabled()) {
+    if (/^\d{1,20}$/.test(paymentId) && (await mercadoPagoEnabled())) {
       const payment = await getPayment(paymentId);
       if (payment && payment.externalReference === token) {
         providerStatus = payment.status;
@@ -77,7 +77,7 @@ export async function PUT(req: Request) {
   try {
     const body = (await req.json().catch(() => ({}))) as { token?: string };
     const token = String(body.token ?? '').trim();
-    if (!mercadoPagoEnabled()) return NextResponse.json({ error: 'Cartão indisponível.' }, { status: 503 });
+    if (!(await mercadoPagoEnabled())) return NextResponse.json({ error: 'Cartão indisponível.' }, { status: 503 });
     const allowed = await rateLimit('mp_retry', await clientIp(), 20, 10 * 60);
     if (!allowed) return NextResponse.json({ error: 'Muitas tentativas. Aguarde um pouquinho.' }, { status: 429 });
 

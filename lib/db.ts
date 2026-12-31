@@ -131,6 +131,9 @@ async function createSchema(): Promise<void> {
   // 'pix' | 'card' (cotas e Pix livre); payment_ref = id do pagamento no Mercado Pago
   await q`ALTER TABLE gift_claims ADD COLUMN IF NOT EXISTS payment_method text`;
   await q`ALTER TABLE gift_claims ADD COLUMN IF NOT EXISTS payment_ref text`;
+  // Presente que o convidado encontrou por conta própria (fora da lista)
+  await q`ALTER TABLE gift_claims ADD COLUMN IF NOT EXISTS custom_title text`;
+  await q`ALTER TABLE gift_claims ADD COLUMN IF NOT EXISTS custom_url text`;
   await q`CREATE INDEX IF NOT EXISTS gift_claims_gift_idx ON gift_claims (gift_id)`;
   await q`CREATE INDEX IF NOT EXISTS gift_claims_invite_idx ON gift_claims (invite_code)`;
 

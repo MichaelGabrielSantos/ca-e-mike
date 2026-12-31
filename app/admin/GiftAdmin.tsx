@@ -143,8 +143,10 @@ export function GiftAdminManager({
         </div>
         {!cardEnabled && (
           <p className="mt-2 text-xs text-ink/55">
-            Para aceitar cartão, crie a variável <code className="font-mono">MP_ACCESS_TOKEN</code> na Vercel com o Access
-            Token de produção do Mercado Pago e faça um novo deploy. Sem ela, o site mostra só o Pix (e os links de loja).
+            Sem cartão, o site mostra só o Pix (e os links de loja).{' '}
+            <a href="#cartao" className="font-semibold text-brick underline underline-offset-4">
+              Ligar o cartão (Mercado Pago) ↓
+            </a>
           </p>
         )}
 
@@ -799,7 +801,21 @@ function ClaimsHistory({ claims }: { claims: GiftClaimRecord[] }) {
                     )}
                   </p>
                   <p className="mt-0.5 text-sm text-wine">
-                    {isMessage
+                    {c.giftKind === 'custom' ? (
+                      <>
+                        💝 Vai dar por conta própria: {c.customTitle}
+                        {c.customUrl && (
+                          <a
+                            href={c.customUrl}
+                            target="_blank"
+                            rel="noopener noreferrer nofollow"
+                            className="ml-1.5 text-xs font-semibold text-brick underline underline-offset-4"
+                          >
+                            ver link ↗
+                          </a>
+                        )}
+                      </>
+                    ) : isMessage
                       ? '💌 Deixou um recado'
                       : c.giftKind === 'symbolic_pix'
                         ? '💛 Presente em dinheiro (valor livre)'
