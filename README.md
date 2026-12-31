@@ -37,7 +37,7 @@ Site convite digital desenvolvido em **Next.js 15 (App Router) + React 19 + Type
    - `ADMIN_PASSWORD`: senha de acesso ao painel `/admin` (mínimo de 8 caracteres).
    - `SESSION_SECRET`: chave aleatória longa (mínimo de 16 caracteres) para assinar o cookie de sessão.
    - `NEXT_PUBLIC_SITE_URL`: URL final do site (ex.: `https://ca-e-mike.vercel.app`).
-   - `MP_ACCESS_TOKEN` (opcional): ativa o pagamento de cotas no **cartão de crédito** pelo Mercado Pago. Sem ela, a lista funciona só com Pix e lojas.
+   - `MP_ACCESS_TOKEN` (opcional): alternativa ao campo do painel para ligar o cartão (Mercado Pago). O mais simples é colar o token em `/admin` → **Cartão**.
 4. **Faça o deploy!** As tabelas do banco são criadas automaticamente na primeira requisição (ou executando `npm run db:setup`).
 
 ---
@@ -72,9 +72,10 @@ npm run dev
 
 ### Cartão de crédito (Mercado Pago)
 
-1. Crie (ou use) uma conta Mercado Pago e, em **Suas integrações → Criar aplicação → Checkout Pro**, copie o **Access Token de produção** (`APP_USR-…`).
-2. Cadastre como `MP_ACCESS_TOKEN` na Vercel (Production) e faça um novo deploy.
+1. Em [mercadopago.com.br/developers](https://www.mercadopago.com.br/developers/panel/app) → **Suas integrações → Criar aplicação** (Checkout Pro), abra **Credenciais de produção** (ative na primeira vez) e copie o **Access Token** (`APP_USR-…`).
+2. Cole em `/admin` → **💳 Cartão** e salve. O token é conferido na hora com o Mercado Pago e fica criptografado no banco (chave derivada do `SESSION_SECRET`); não precisa de novo deploy.
 3. Faça um pagamento real de teste com valor baixo (mínimo de R$ 5) e confira no painel se aparece como *Cartão aprovado*.
+4. Depois do casamento, use **Desligar cartão** (apaga o token) e, se quiser, apague a aplicação no Mercado Pago.
 
 Como funciona: a cota escolhida fica reservada por 60 min enquanto a pessoa paga; a confirmação chega pelo webhook `/api/payments/mercadopago` (só funciona em `https`) e pela volta do checkout. O status é sempre conferido direto na API do Mercado Pago, nunca pelo que o navegador informa. Estorno ou chargeback desfazem a confirmação. A taxa do cartão (e dos parcelamentos) é descontada de vocês: confira os valores atuais no painel do Mercado Pago.
 
